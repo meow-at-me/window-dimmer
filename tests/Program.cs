@@ -72,6 +72,11 @@ internal static partial class Program
             Check(Shade.Alpha(-30) == 230 && Shade.Alpha(200) == 0, "brightness limits");
             Check(!default(Target).Alive, "invalid handle rejected");
             CheckSettingsAndWheel();
+            if (args.Contains("--edges")) Edges();
+            if (args.Contains("--fallback")) Fallback();
+            if (args.Contains("--idle")) Idle();
+            if (args.Contains("--vscode")) Code();
+            if (args.Contains("--office") || args.Contains("--ppt")) Office(args.Contains("--ppt"));
             if (args.Contains("--input")) Input();
             if (args.Contains("--preview")) Preview();
             if (args.Contains("--desktop")) Desktop();

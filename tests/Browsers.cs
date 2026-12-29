@@ -92,6 +92,12 @@ internal static partial class Program
             Pump(230);
             Check(controller.Level(target) == 50 && indicator.IsVisible, name + " wheel step and popup");
             Check(PointerHitsTarget(), name + " popup passes pointer input");
+            shortcuts.AdjustAt(center, -120);
+            shortcuts.Configure(new Settings { Keys = Mods.None, Wheel = Mods.None }, true);
+            Check(!shortcuts.AdjustAt(center, -120), name + " paused input passes through");
+            shortcuts.Configure(new Settings { Keys = Mods.None, Wheel = Mods.None }, false);
+            Pump(140);
+            Check(controller.Level(target) == 50, name + " pending wheel event ignored across pause and resume");
             shortcuts.AdjustAt(center, 0);
             Pump(150);
             indicator.Dismiss();

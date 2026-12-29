@@ -22,6 +22,8 @@ internal static partial class Program
         var wheel = new WheelSteps();
         Check(wheel.Take(a, 60) == 0 && wheel.Take(a, 60) == 1 && wheel.Take(a, -240) == -2, "high-resolution wheel");
         Check(wheel.Take(a, 60) == 0 && wheel.Take(b, 60) == 0 && wheel.Take(b, -60) == 0, "wheel remainder isolated");
+        Check(wheel.Take(a, 60, 1000) == 0 && wheel.Take(a, 60, 2000) == 0 && wheel.Take(a, 60, 2030) == 1,
+            "expired partial wheel steps do not carry over");
         string path = Path.GetTempFileName();
         try
         {
@@ -54,11 +56,31 @@ internal static partial class Program
         input.Configure(prefs, true);
         other.Configure(new Settings { Wheel = Mods.None }, false);
         Check(other.KeyboardReady, "pause releases hotkeys");
+        var disabled = new Settings { Keys = Mods.None, Wheel = Mods.None };
+        other.Configure(disabled, false);
+        input.Configure(prefs, false);
+        Check(input.KeyboardReady && input.MouseReady, "disabling both groups frees the original combination");
+        input.Configure(disabled, false);
+        const int blocker = 0x5060, check = 0x5061;
+        Check(RegisterHotKey(0, blocker, (uint)prefs.Keys, 0x24), "reserve only the last key in the group");
+        try
+        {
+            other.Configure(prefs, false);
+            Check(!other.KeyboardReady && other.MouseReady, "partial hotkey conflict preserves the mouse");
+            foreach (uint key in new uint[] { 0x21, 0x22 })
+            {
+                Check(RegisterHotKey(0, check, (uint)prefs.Keys, key), "roll back partial hotkey registration " + key);
+                UnregisterHotKey(0, check);
+            }
+        }
+        finally { UnregisterHotKey(0, blocker); }
+        other.Configure(prefs, false);
+        Check(other.KeyboardReady && other.MouseReady, "shortcut registration recovers after conflict clears");
     }
 
     private static void Preview()
     {
-        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        _ = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         using var brightness = new Brightness();
         using var a = new Forms.Form();
         using var b = new Forms.Form();
@@ -142,15 +164,56 @@ internal static partial class Program
         Click("[aria-label=\"Back\"]");
         var dark = Save("dark");
         Comparison(light, dark);
+        panel.ShortcutStatus(false, false);
+        Pump(220);
+        Check(Eval("document.querySelector('[role=alert]').innerText.includes('Keyboard and wheel')") == "true" &&
+            Eval("document.querySelector('footer').innerText.includes('dimmed')") == "true", "no unavailable shortcut advertised");
+        panel.ShortcutStatus(true, false);
+        Pump(180);
+        Check(Eval("document.querySelector('footer').innerText.includes('PgUp')") == "true", "keyboard hint when mouse is unavailable");
+        panel.ShortcutStatus(true, true);
+        Pump(180);
+        Check(Eval("!document.querySelector('[role=alert]') && document.querySelector('footer').innerText.includes('Scroll')") == "true",
+            "restored mouse hint and no stale warning");
+        void Send(string data)
+        {
+            Eval("for(const command of [" + data + "]) window.chrome.webview.postMessage(command)");
+            Pump(140);
+        }
+        Send("null,'bad',{action:'level',value:'no'},{action:'unknown'}, {action:'level',id:1,value:11}," +
+             "{action:'level',id:1,value:0},{action:'level',id:1,value:105},{action:'level',id:1}," +
+             "{action:'level',id:99999999,value:25},{action:'indicator'},{action:'theme',option:'1'}");
+        Check(brightness.Level(samples[0].Target) == 60 && brightness.Count == 3 &&
+            Settings.Load(preferences) is { Theme: Appearance.Dark, ShowLevel: true }, "invalid panel messages ignored");
         Eval("document.querySelector('[role=slider]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
         Pump(200);
         Check(brightness.Level(samples[0].Target) == 55 && brightness.Level(samples[1].Target) == 100, "slider controls the correct window");
         Click("[aria-label=\"Pause dimming\"]");
         Check(brightness.Paused && Eval("document.querySelectorAll('[data-slot=slider][data-disabled]').length") == "4",
             "pause disables sliders");
+        Send("{action:'level',id:1,value:25}");
+        Check(brightness.Level(samples[0].Target) == 55, "a queued update cannot adjust a paused window");
         Click("footer button");
         Check(brightness.Count == 0 && !brightness.Paused, "reset all");
+        Send("{action:'level',id:1,value:25}");
+        Check(brightness.Level(samples[0].Target) == 25, "valid command reaches first live row");
+        var old = samples[0];
+        samples.RemoveAt(0);
+        panel.Reload();
+        samples.Add(old);
+        panel.Reload();
+        Send("{action:'level',id:1,value:90}");
+        Check(brightness.Level(old.Target) == 25, "delayed command cannot target a recycled row");
+        brightness.Reset();
         Click("[aria-label=\"Settings\"]");
+        using (var file = new FileStream(preferences, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Send("{action:'theme',option:'Light'}");
+            Check(Eval("document.querySelector('[role=alert]').innerText.includes('Unable to save')") == "true",
+                "locked settings file shows a save warning");
+        }
+        Theme("Dark");
+        Check(Eval("!document.querySelector('[role=alert]')") == "true", "save warning clears on recovery");
         Theme("Light");
         Theme("System");
         Click("[aria-label=\"Show brightness indicator\"]");

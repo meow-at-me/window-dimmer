@@ -6,7 +6,7 @@ from playwright.sync_api import expect, sync_playwright
 
 PAGE = (Path(__file__).resolve().parents[1] / "ui" / "dist" / "index.html").as_uri()
 BRIDGE = """
-const state = {
+const state = window.state = {
   windows: [
     {id:1, app:"Chrome", title:"Research notes.pdf", level:60},
     {id:2, app:"Chrome", title:"A very long second window title ".repeat(6), level:100},
@@ -52,6 +52,9 @@ def test_panel():
         expect(sliders.nth(1)).to_have_attribute("aria-valuenow", "100")
         sliders.first.press("ArrowLeft")
         expect(sliders.first).to_have_attribute("aria-valuenow", "50")
+        # A separate shortcut changes the level while the keyboard focus stays on the thumb.
+        page.evaluate("state.windows[0].level = 75; window.chrome.webview.reply()")
+        expect(sliders.first).to_have_attribute("aria-valuenow", "75")
         page.get_by_role("button", name="Reset Chrome").first.click()
         expect(sliders.first).to_have_attribute("aria-valuenow", "100")
         page.get_by_role("button", name="Pause dimming").click()
@@ -68,6 +71,34 @@ def test_panel():
         expect(sliders).to_have_count(4)
         page.get_by_role("button", name="Reset all").click()
         expect(sliders.last).to_have_attribute("aria-valuenow", "100")
+        page.evaluate("state.windows = []; window.chrome.webview.reply()")
+        expect(sliders).to_have_count(0)
+        expect(page.get_by_text("Open a window to adjust its brightness.")).to_be_visible()
+        page.evaluate("""state.windows = Array.from({length:80},(_,i)=>({
+            id:i+11,app:'Excel',title:'<b>Budget</b> • 한글 📊'.repeat(20),level:80}))
+            window.chrome.webview.reply()""")
+        expect(sliders).to_have_count(80)
+        expect(page.locator("li b")).to_have_count(0)
+        sliders.last.scroll_into_view_if_needed()
+        sliders.last.press("Home")
+        expect(sliders.last).to_have_attribute("aria-valuenow", "10")
+        sliders.last.press("End")
+        expect(sliders.last).to_have_attribute("aria-valuenow", "100")
+        page.evaluate("state.windows.reverse(); window.chrome.webview.reply()")
+        expect(sliders.first).to_have_attribute("aria-valuenow", "100")
+        sliders.first.scroll_into_view_if_needed()
+        center = sliders.first.bounding_box()
+        page.mouse.move(center["x"] + 5, center["y"] + 5)
+        page.mouse.down()
+        page.mouse.move(center["x"] - 120, center["y"] + 5)
+        page.evaluate("state.windows.shift(); window.chrome.webview.reply()")
+        page.mouse.up()
+        expect(sliders).to_have_count(79)
+        expect(sliders.first).to_have_attribute("aria-valuenow", "80")
+        page.evaluate("""state.warning='Both input methods are unavailable. Use the sliders.'
+            state.wheel='Off'; state.keys='Off'; window.chrome.webview.reply()""")
+        expect(page.get_by_role("alert")).to_be_visible()
+        expect(page.locator("footer")).not_to_contain_text("Scroll")
         for width in [345, 410, 550]:
             page.set_viewport_size({"width": width, "height": 390})
             assert not page.evaluate("document.body.scrollWidth > window.innerWidth")
