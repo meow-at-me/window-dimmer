@@ -81,6 +81,13 @@ internal static partial class Program
             GetWindowRect(shade, out var bounds);
             Check(bounds == Frame(target.Hwnd), name + " exact frame match");
             Check(PointerHitsTarget(), name + " passes pointer input");
+            controller.Set(target, 125);
+            Pump(400);
+            CheckLayer(controller.Overlay(target), 125, name + " brightening");
+            Check(PointerHitsTarget(), name + " pointer passes through brightening layer");
+            controller.Set(target, 55);
+            Pump(240);
+            CheckLayer(controller.Overlay(target), 55, name + " dimming");
             var indicator = new LevelPopup();
             using var shortcuts = new Shortcuts((window, delta) =>
             {
@@ -106,22 +113,9 @@ internal static partial class Program
         }
         finally
         {
-            if (!browser.HasExited)
-            {
-                browser.CloseMainWindow();
-                if (!browser.WaitForExit(4000))
-                {
-                    browser.Kill(entireProcessTree: true);
-                    browser.WaitForExit(3000);
-                }
-            }
-            if (folder.Parent?.FullName.TrimEnd(Path.DirectorySeparatorChar) ==
-                Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)
-                && folder.Name.StartsWith("WindowDimmer-", StringComparison.Ordinal))
-            {
-                try { folder.Delete(recursive: true); }
-                catch (IOException) { Console.WriteLine("The temporary profile is still in use."); }
-            }
+            if (!browser.HasExited) browser.CloseMainWindow();
+            WaitForTestApp(browser);
+            RemoveProfile(folder);
         }
     }
 }

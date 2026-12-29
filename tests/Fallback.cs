@@ -95,6 +95,10 @@ internal static partial class Program
         basic.SliderFor(second).Value = 35;
         Pump();
         Check(brightness.Level(first) == 60 && brightness.Level(second) == 35, "independent native controls");
+        basic.SliderFor(second).Value = 125;
+        Pump();
+        Check(brightness.Level(first) == 60 && brightness.Level(second) == 125, "native lightness above 100%");
+        basic.SliderFor(second).Value = 35;
         Click(basic.Pause);
         Check(brightness.Paused && !basic.SliderFor(first).IsEnabled, "native pause locks the sliders");
         Click(basic.Pause);

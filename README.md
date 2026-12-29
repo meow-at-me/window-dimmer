@@ -1,12 +1,12 @@
 # Window Dimmer
 
-Dim a bright PDF to 60%, keep a video at 100%, and turn down a chat window to 40%. Even two windows of the same app can have different brightness levels.
+Dim a bright PDF to 60%, leave a video at 100%, and brighten a dark editor to 125%. Even two windows of the same app can have different levels. Your laptop's display brightness stays where you set it.
 
 **[Download the Windows installer](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer-Setup-x64.msi)** · [Portable EXE](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer.exe) · [Release notes and checksums](https://github.com/meow-at-me/window-dimmer/releases/latest)
 
 ![Window Dimmer in Light and Dark modes. Two Chrome windows have independent levels, alongside KakaoTalk and Edge.](docs/preview.png)
 
-Windows x64 only. The screenshots show the actual controls with sample window titles.
+For 64-bit Windows 11 or Windows 10 version 2004 and later. Tested on Windows 11. The screenshots show the actual controls with sample titles.
 
 ## Try it in a minute
 
@@ -17,7 +17,19 @@ Windows x64 only. The screenshots show the actual controls with sample window ti
 
 If you use a trackpad or a mouse without a middle button, open the panel and drag a slider. The app icon is in the notification area near the clock, sometimes under **Show hidden icons** (`^`). Running the EXE again also reopens the panel.
 
-> The app adds a translucent black layer to each dimmed window. **100%** is the original picture and **10%** is the minimum. These percentages describe the software dimming level. Your monitor's backlight setting stays the same.
+5. **Brighten one window.** Scroll up past 100%, or drag the slider past the small vertical mark. Try **120%** on a dark editor. Click its percentage to restore the original picture.
+
+### What the numbers mean
+
+| Slider | Effect |
+| --- | --- |
+| **10–95%** | Darkens just that window. |
+| **100%** | Original colors. The adjustment layer is removed. |
+| **105–150%** | Lifts dark and middle tones. Pure black and pure white stay unchanged. |
+
+If your laptop brightness is 30%, it stays at 30%. The slider adjusts the image in one window. It cannot make pure white brighter than the screen can display at that setting. A high setting can reduce contrast between white text and a gray background. Try 110–120% first.
+
+![A live window with English and Korean text, small type and color swatches at 50%, 100% and 130%](docs/brightness-test.png)
 
 ## Controls
 
@@ -30,7 +42,7 @@ If you use a trackpad or a mouse without a middle button, open the panel and dra
 | Restore the original level | `Ctrl + Alt + Home` | The active window |
 | Pick a level from the panel | Drag a slider, or focus it with `Tab` and use the arrow keys | The window on that row |
 
-- **Pause** temporarily clears the dimming and releases the shortcuts. **Resume** brings the previous levels back.
+- **Pause** temporarily clears both effects and releases the shortcuts. **Resume** brings the previous levels back.
 - **Reset all** clears every level, including paused ones.
 - **×** or **Esc** hides the main panel. Dimming stays on. From Settings, **Esc** returns to the list first.
 - The **power icon** quits Window Dimmer. You can also right-click the tray icon and select **Quit Window Dimmer**. Quitting restores every window.
@@ -52,7 +64,9 @@ PowerPoint's windowed and full-screen shows were checked on one display. If you 
 
 ### Sharing your screen
 
-**Do not assume that dimming is visible only to you.** Window Dimmer places a separate translucent window above the app. A screen or region capture can include that layer. A capture of the app alone can omit it. Version 0.1.1 does not detect meetings or automatically exclude the layer from recordings.
+**Capture exclusion is automatic in version 0.1.1.** Window Dimmer asks Windows to leave both the dimming and brightening layers and the temporary percentage indicator out of supported captures. It applies this rule at all times, so you do not have to tell the app when a meeting starts. If Windows cannot confirm exclusion for an adjustment layer, that window returns to 100% and the panel shows a warning.
+
+The [Windows capture setting](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) works with supported capture methods. Other recording methods and external capture devices can still show the local effect. The controls panel itself may appear in a desktop share. Hide it before presenting.
 
 - In [Google Meet](https://support.google.com/meet/answer/9308856?co=GENIE.Platform%3DDesktop&hl=en), share the specific Chrome tab when presenting a web page. For a desktop app, select its window.
 - In [Zoom](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0063824), share the specific application window. Capture behavior varies with the selected sharing mode.
@@ -69,7 +83,7 @@ Open the panel and select **Settings** in the upper right.
 | **Appearance** | Choose **System**, **Light**, or **Dark**. System follows your Windows app theme when you open the panel. |
 | **Mouse wheel** | Pick the keys to hold while scrolling or middle-clicking. If `Alt + Shift` changes your input language, try `Ctrl + Alt`. |
 | **Keyboard** | Choose a modifier pair for Page Up, Page Down and Home. Set either shortcut group to **Off** to free those keys. |
-| **Show brightness indicator** | Show the level briefly over the target when you use a shortcut. |
+| **Show brightness indicator** | Show the level briefly over the target when you use a shortcut. The background is 10% transparent. |
 | **Launch at sign-in** | Start in the tray when you sign in. This is off by default. For the portable version, keep the EXE at the same path after turning this on. |
 
 Changes save immediately. Appearance and control preferences live in `%LOCALAPPDATA%\WindowDimmer\settings.json`. The optional sign-in shortcut lives in `shell:startup`. Dimming levels last only for the current windows.
@@ -104,7 +118,8 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 | The settings could not be saved | Current changes work until you quit. Check that you can write to `%LOCALAPPDATA%\WindowDimmer`, then change a preference to retry. |
 | The panel moved off screen | Click the tray icon or run Window Dimmer again. It checks the available work area when reopened. |
 | A dark patch gets out of place | Pause and resume, or choose **Reset all** from the tray. If needed, quit Window Dimmer. Closing the process removes its overlays. |
-| It looks different on a recording | A screen capture can include the overlay while an individual app capture can omit it. Check your recording preview. |
+| The recording shows the adjustment | Check that you are using 0.1.1 or later. Share a single app or tab and check the audience view. Use **Pause** if the recorder still includes the effect. |
+| A layer could not be excluded from capture | Leave the window at 100%. Check that your version of Windows supports capture exclusion, then try again. |
 
 ## What works and what needs more testing
 
@@ -121,7 +136,7 @@ The next round of testing focuses on four areas.
 
 ## How it works
 
-A C# desktop process tracks native window handles. It positions a click-through, non-activating layered window immediately above each target and follows changes in position and stacking order. Setting a window to 100% removes its layer. No screen capture or browser extension is needed for dimming.
+A C# desktop process tracks native window handles. It positions a click-through, non-activating layer immediately above each target and follows changes in position and stacking order. Dimming uses translucent black. Brightening uses a [Windows magnifier control](https://learn.microsoft.com/en-us/windows/win32/winauto/magapi/magapi-intro) at 1:1 scale to blend a color-adjusted view of the window's screen region with the original. This uses more graphics resources than dimming. The app never saves or uploads those frames.
 
 The tray panel uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.shadcn.com/). Its [Slider](ui/components/ui/slider.tsx), [Switch](ui/components/ui/switch.tsx), buttons, tabs, tooltips, separators and key labels come from the shadcn registry. The build embeds the panel, fonts and styles into the EXE. WebView2 displays the local page. Window titles and icons are used to populate the list in memory. Window Dimmer does not upload window contents or store a browsing history.
 
@@ -155,7 +170,8 @@ Quit the running app before testing its global hotkeys. Run screen tests on an u
 ```powershell
 dotnet run --project tests -c Release
 dotnet run --project tests -c Release -- --edges --desktop --input --catalog
-dotnet run --project tests -c Release -- --capture
+dotnet run --project tests -c Release -- --capture --text
+dotnet run --project tests -c Release -- --latency
 dotnet run --project tests -c Release -- --fallback --preview --idle
 dotnet run --project tests -c Release -- --browsers
 dotnet run --project tests -c Release -- --vscode
@@ -163,7 +179,7 @@ dotnet run --project tests -c Release -- --obsidian
 dotnet run --project tests -c Release -- --office
 ```
 
-The desktop test samples a few pixels inside temporary windows. The preview test renders sample titles and writes PNG files to `artifacts`. The browser check opens a local HTML file in temporary profiles for Chrome and Edge when installed at their default paths. The optional UI test uses Python Playwright and an installed Edge browser.
+The desktop test samples a few pixels inside temporary windows. The text test writes a verified comparison to `artifacts\brightness-test.png`. The timing test measures the first adjustment, repeated adjustments and window tracking. The preview test renders sample titles and writes PNG files to `artifacts`. The browser check opens a local HTML file in temporary profiles for Chrome and Edge when installed at their default paths. The optional UI test uses Python Playwright and an installed Edge browser.
 
 The VS Code test opens two temporary files with a test profile and a local editing extension. The Obsidian test uses a temporary vault, profile and pop-out window. The Office test opens blank documents and plays a full-screen slide show. Run it when you can spare the desktop. Tests skip Obsidian and Office apps that are already open. Use `--ppt` for PowerPoint alone. The idle test waits for the normal 45-second timer.
 

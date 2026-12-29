@@ -136,6 +136,7 @@ internal static partial class Program
         Pump(410);
         var overlay = controller.Overlay(target);
         Check(controller.Level(target) == level && overlay != 0 && IsWindowVisible(overlay), label + " applies the requested level");
+        CheckLayer(overlay, level, label);
         Check(GetWindow(target.Hwnd, Prev) == overlay, label + " stacking order");
         GetWindowRect(overlay, out var rect);
         Check(rect == Frame(target.Hwnd), label + " overlay matches frame");
@@ -143,7 +144,7 @@ internal static partial class Program
         {
             Check(Hit() == target.Hwnd, label + " pointer reaches the document");
             if (sample && before > 150)
-                Pixel(pt.X, pt.Y, before * level / 100, label + " visible slide brightness");
+                Pixel(pt.X, pt.Y, before, label + " capture preserves the original slide brightness");
             else if (label.EndsWith("show", StringComparison.Ordinal))
                 Console.WriteLine("SKIP " + label + " reference pixel unavailable");
             Target delivered = default;
@@ -155,6 +156,10 @@ internal static partial class Program
             void Wheel(int steps, int expected)
             {
                 delivered = default;
+                // A foreground change between hit testing and dispatch is possible
+                // while another application is starting. Reacquire a visible point.
+                if (Hit() != target.Hwnd && !FindVisiblePoint())
+                    throw new InvalidOperationException(label + " became covered before the wheel check");
                 bool accepted = input.AdjustAt(pt, steps * 120);
                 var timer = Stopwatch.StartNew();
                 while (delivered == default && timer.ElapsedMilliseconds < 2000 && accepted) Pump(30);
@@ -164,14 +169,26 @@ internal static partial class Program
                 Check(accepted && delivered == target && controller.Level(target) == expected,
                     label + (steps < 0 ? " simulated wheel down selects the correct window" : " simulated wheel up restores the level"));
             }
-            Wheel(-1, level - 5);
-            Wheel(1, level);
+            if (Hit() == target.Hwnd || FindVisiblePoint())
+            {
+                Wheel(-1, level - 5);
+                Wheel(1, level);
+            }
+            else Console.WriteLine("SKIP " + label + " wheel check because the reference points are now covered");
         }
         else
         {
             Check(Hit() == reference, label + " covered portion stays behind foreground application");
             Console.WriteLine("SKIP " + label + " direct pointer check because another window covers the reference points");
         }
+        controller.Set(target, 125);
+        Pump(330);
+        CheckLayer(controller.Overlay(target), 125, label + " brightening");
+        if (sample && before > 150 && Hit() == target.Hwnd)
+            Pixel(pt.X, pt.Y, before, label + " capture also unchanged after brightening");
+        controller.Set(target, level);
+        Pump(180);
+        CheckLayer(controller.Overlay(target), level, label + " back to dimming");
         if (raised)
         {
             SetWindowPos(target.Hwnd, NotTopmost, 0, 0, 0, 0, NoMove | NoSize | NoActivate);

@@ -47,7 +47,9 @@ internal static partial class Program
         brightness.Set(t, 10);
         Expect(handle == brightness.Overlay(t) && brightness.Count == 1, "idempotent set");
         brightness.Set(t, int.MaxValue);
-        Expect(!IsWindow(handle) && brightness.Count == 0, "upper limit frees layer");
+        Expect(brightness.Level(t) == 150, "upper limit clamps to the brightest adjustment");
+        brightness.Set(t, 100);
+        Expect(!IsWindow(handle) && brightness.Count == 0, "return to 100 percent frees layer");
         brightness.Set(t, 60);
         brightness.Set(other, 40);
         Expect(brightness.Count == 2 && brightness.Level(t) == 60 && brightness.Level(other) == 40, "identical window titles");

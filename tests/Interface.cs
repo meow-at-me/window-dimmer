@@ -104,7 +104,7 @@ internal static partial class Program
             SampleItem(a, "Chrome", "Research notes.pdf", chrome, 60),
             SampleItem(b, "Chrome", "YouTube Music", chrome, 100),
             SampleItem(c, "KakaoTalk", "Design team", kakao, 40),
-            SampleItem(d, "Microsoft Edge", "Reading list", edge, 80)
+            SampleItem(d, "Microsoft Edge", "Reading list", edge, 125)
         };
         Directory.CreateDirectory("artifacts");
         string preferences = Path.GetFullPath(Path.Combine("artifacts", "preview-settings.json"));
@@ -167,7 +167,7 @@ internal static partial class Program
         panel.ShortcutStatus(false, false);
         Pump(220);
         Check(Eval("document.querySelector('[role=alert]').innerText.includes('Keyboard and wheel')") == "true" &&
-            Eval("document.querySelector('footer').innerText.includes('dimmed')") == "true", "no unavailable shortcut advertised");
+            Eval("document.querySelector('footer').innerText.includes('adjusted')") == "true", "no unavailable shortcut advertised");
         panel.ShortcutStatus(true, false);
         Pump(180);
         Check(Eval("document.querySelector('footer').innerText.includes('PgUp')") == "true", "keyboard hint when mouse is unavailable");
@@ -181,13 +181,16 @@ internal static partial class Program
             Pump(140);
         }
         Send("null,'bad',{action:'level',value:'no'},{action:'unknown'}, {action:'level',id:1,value:11}," +
-             "{action:'level',id:1,value:0},{action:'level',id:1,value:105},{action:'level',id:1}," +
+             "{action:'level',id:1,value:0},{action:'level',id:1,value:155},{action:'level',id:1}," +
              "{action:'level',id:99999999,value:25},{action:'indicator'},{action:'theme',option:'1'}");
         Check(brightness.Level(samples[0].Target) == 60 && brightness.Count == 3 &&
             Settings.Load(preferences) is { Theme: Appearance.Dark, ShowLevel: true }, "invalid panel messages ignored");
         Eval("document.querySelector('[role=slider]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
         Pump(200);
         Check(brightness.Level(samples[0].Target) == 55 && brightness.Level(samples[1].Target) == 100, "slider controls the correct window");
+        Send("{action:'level',id:2,value:130}");
+        Check(brightness.Level(samples[1].Target) == 130 && brightness.Level(samples[0].Target) == 55,
+            "adjusting above 100% leaves the first window unchanged");
         Click("[aria-label=\"Pause dimming\"]");
         Check(brightness.Paused && Eval("document.querySelectorAll('[data-slot=slider][data-disabled]').length") == "4",
             "pause disables sliders");
@@ -223,6 +226,32 @@ internal static partial class Program
         Click("[aria-label=\"Quit Window Dimmer\"]");
         Check(didQuit && panel.IsVisible, "quit reaches the native host before the panel closes");
         panel.Close();
+        PopupAppearance();
+    }
+
+    private static void PopupAppearance()
+    {
+        var popup = new LevelPopup();
+        try
+        {
+            foreach (var theme in new[] { Appearance.Light, Appearance.Dark })
+            {
+                popup.Prepare(theme);
+                var box = (Border)popup.Content;
+                var bitmap = new RenderTargetBitmap(202, 56, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(box);
+                byte[] bytes = new byte[202 * 56 * 4];
+                bitmap.CopyPixels(bytes, 202 * 4, 0);
+                int background = bytes[4 * (28 * 202 + 6) + 3];
+                int text = 0;
+                for (int y = 10; y < 46; y++)
+                for (int x = 144; x < 194; x++)
+                    text = Math.Max(text, (int)bytes[4 * (y * 202 + x) + 3]);
+                Check(background is >= 228 and <= 231 && text == 255 && !popup.IsVisible,
+                    $"{theme} popup background alpha {background}, opaque percentage alpha {text}");
+            }
+        }
+        finally { popup.Close(); }
     }
 
     private static void Comparison(BitmapSource light, BitmapSource dark)

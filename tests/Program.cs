@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Forms = System.Windows.Forms;
@@ -28,6 +29,25 @@ internal static partial class Program
             Bounds = new System.Drawing.Rectangle(x, y, 270, 160);
             Show();
         }
+    }
+
+    [DllImport("user32.dll")] private static extern bool PostMessage(nint hwnd, uint message, nint w, nint l);
+
+    private static void WaitForTestApp(Process process)
+    {
+        if (process.HasExited || process.WaitForExit(6000)) return;
+        process.Kill(entireProcessTree: true);
+        process.WaitForExit(3500);
+    }
+
+    private static void RemoveProfile(DirectoryInfo folder)
+    {
+        // Only the directory returned by CreateTempSubdirectory for this test.
+        if (!folder.Name.StartsWith("WindowDimmer-", StringComparison.Ordinal) ||
+            folder.Parent?.FullName.TrimEnd(Path.DirectorySeparatorChar) !=
+                Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)) return;
+        try { folder.Delete(recursive: true); }
+        catch (IOException) { Console.WriteLine("Temporary profile still in use."); }
     }
 
     private static void Check(bool ok, string description)
@@ -68,12 +88,15 @@ internal static partial class Program
     {
         try
         {
+            if (args.Contains("--latency-target")) { LatencyTarget(); return 0; }
+            if (args.Contains("--latency")) { Latency(!args.Contains("--cold")); return 0; }
             Check(Shade.Alpha(100) == 0 && Shade.Alpha(50) == 128 && Shade.Alpha(10) == 230, "opacity mapping");
-            Check(Shade.Alpha(-30) == 230 && Shade.Alpha(200) == 0, "brightness limits");
+            Check(Shade.Alpha(-30) == 230 && Shade.Alpha(200) == 128, "brightness limits");
             Check(!default(Target).Alive, "invalid handle rejected");
             CheckSettingsAndWheel();
             if (args.Contains("--edges")) Edges();
             if (args.Contains("--capture")) Capture();
+            if (args.Contains("--text")) TextTest();
             if (args.Contains("--fallback")) Fallback();
             if (args.Contains("--idle")) Idle();
             if (args.Contains("--vscode")) Code();
@@ -129,13 +152,15 @@ internal static partial class Program
         Check(controller.Count == 2 && controller.Level(first) == 50, "two independent windows of one process");
         Check(GetWindow(first.Hwnd, Prev) == controller.Overlay(first), "first overlay placement");
         Check(GetWindow(second.Hwnd, Prev) == controller.Overlay(second), "second overlay placement");
-        Pixel(x + 60, y + 90, left / 2, "background window dimmed");
-        Pixel(x + 330, y + 90, right * 8 / 10, "foreground window dimmed");
-        Pixel(x + 180, y + 90, middle * 8 / 10, "overlap is only dimmed once");
+        CheckLayer(controller.Overlay(first), 50, "background window");
+        CheckLayer(controller.Overlay(second), 80, "foreground window");
+        Pixel(x + 60, y + 90, left, "background capture stays unchanged");
+        Pixel(x + 330, y + 90, right, "foreground capture stays unchanged");
+        Pixel(x + 180, y + 90, middle, "overlap stays at original brightness in captures");
         Check(WindowFromPoint(new Point(x + 180, y + 90)) == b.Handle, "click-through");
         Raise(a.Handle);
         Pump(350);
-        Pixel(x + 180, y + 90, middle / 2, "reversed overlap");
+        Pixel(x + 180, y + 90, middle, "reversed overlap capture");
         a.Text = "Another tab";
         a.SetBounds(x + 10, y + 10, 230, 150);
         Pump(340);

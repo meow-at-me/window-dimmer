@@ -146,23 +146,10 @@ internal static partial class Program
             foreach (var target in owned.Where(t => t.Alive)) PostMessage(target.Hwnd, 0x0010, 0, 0);
             foreach (var session in sessions)
             {
-                if (!session.HasExited && !session.WaitForExit(6000))
-                {
-                    session.Kill(entireProcessTree: true);
-                    session.WaitForExit(3500);
-                }
+                WaitForTestApp(session);
                 session.Dispose();
             }
-            if (folder.Parent?.FullName.TrimEnd(Path.DirectorySeparatorChar) ==
-                Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)
-                && folder.Name.StartsWith("WindowDimmer-Code-", StringComparison.Ordinal))
-            {
-                try { folder.Delete(recursive: true); }
-                catch (IOException) { Console.WriteLine("The temporary Code profile is still in use."); }
-            }
+            RemoveProfile(folder);
         }
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool PostMessage(nint hwnd, uint message, nint w, nint l);
 }

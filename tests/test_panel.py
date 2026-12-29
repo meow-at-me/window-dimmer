@@ -48,13 +48,13 @@ def test_panel():
         assert track["height"] == 4 and sliders.first.bounding_box()["width"] == 14
         assert page.locator('[data-slot="slider"]').first.bounding_box()["height"] == 24
         page.mouse.click(track["x"] + track["width"] * .5, track["y"] + 2)
-        expect(sliders.first).to_have_attribute("aria-valuenow", "55")
+        expect(sliders.first).to_have_attribute("aria-valuenow", "80")
         expect(sliders.nth(1)).to_have_attribute("aria-valuenow", "100")
         sliders.first.press("ArrowLeft")
-        expect(sliders.first).to_have_attribute("aria-valuenow", "50")
-        # A separate shortcut changes the level while the keyboard focus stays on the thumb.
-        page.evaluate("state.windows[0].level = 75; window.chrome.webview.reply()")
         expect(sliders.first).to_have_attribute("aria-valuenow", "75")
+        # A separate shortcut changes the level while the keyboard focus stays on the thumb.
+        page.evaluate("state.windows[0].level = 120; window.chrome.webview.reply()")
+        expect(sliders.first).to_have_attribute("aria-valuenow", "120")
         page.get_by_role("button", name="Reset Chrome").first.click()
         expect(sliders.first).to_have_attribute("aria-valuenow", "100")
         page.get_by_role("button", name="Pause dimming").click()
@@ -83,9 +83,9 @@ def test_panel():
         sliders.last.press("Home")
         expect(sliders.last).to_have_attribute("aria-valuenow", "10")
         sliders.last.press("End")
-        expect(sliders.last).to_have_attribute("aria-valuenow", "100")
+        expect(sliders.last).to_have_attribute("aria-valuenow", "150")
         page.evaluate("state.windows.reverse(); window.chrome.webview.reply()")
-        expect(sliders.first).to_have_attribute("aria-valuenow", "100")
+        expect(sliders.first).to_have_attribute("aria-valuenow", "150")
         sliders.first.scroll_into_view_if_needed()
         center = sliders.first.bounding_box()
         page.mouse.move(center["x"] + 5, center["y"] + 5)

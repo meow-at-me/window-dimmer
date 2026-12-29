@@ -133,18 +133,8 @@ internal static partial class Program
             controller.Reset();
             if (second.Alive) PostMessage(second.Hwnd, 0x0010, 0, 0);
             if (first.Alive) PostMessage(first.Hwnd, 0x0010, 0, 0);
-            if (!app.HasExited && !app.WaitForExit(6000))
-            {
-                app.Kill(entireProcessTree: true);
-                app.WaitForExit(3500);
-            }
-            if (folder.Parent?.FullName.TrimEnd(Path.DirectorySeparatorChar) ==
-                Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)
-                && folder.Name.StartsWith("WindowDimmer-Notes-", StringComparison.Ordinal))
-            {
-                try { folder.Delete(recursive: true); }
-                catch (IOException) { Console.WriteLine("The temporary Obsidian profile is still in use."); }
-            }
+            WaitForTestApp(app);
+            RemoveProfile(folder);
         }
     }
 }
