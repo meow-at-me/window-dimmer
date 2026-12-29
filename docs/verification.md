@@ -1,4 +1,27 @@
-# Window Dimmer 0.1.1 verification
+# Window Dimmer verification
+
+## Version 0.1.2
+
+The [Windows checks workflow](../.github/workflows/windows.yml) uses a separate GitHub-hosted Windows runner. The focus test opens an editor, selects text and counts focus losses while the panel loads, reopens and hides. It checks the selection during dimming, restoration, brightening and the indicator timeout. It does not inject keystrokes. The fallback tests also check that opening the recovery panel leaves it inactive.
+
+The test listens for Windows show and hide events for the test process's own indicator. Eight consecutive updates should produce one show and one hide after the timeout. This checks for unintended visibility changes between updates. It cannot detect physical display flicker or prove that a particular graphics driver presents every frame correctly.
+
+The indicator draws directly into a small, click-through bitmap. Updating a level in place does not show the indicator again or reorder it. The panel reuses executable paths for windows that still have the same handle, process and thread. It drops them on hide. No keyboard hook is installed.
+
+### Tray memory and time to a usable slider
+
+This [paired run](https://github.com/meow-at-me/window-dimmer/actions/runs/52613626448) compares the published 0.1.1 EXE and the first native indicator build ([5a5ebb9](https://github.com/meow-at-me/window-dimmer/commit/5a5ebb9)) on one Windows Server 2025 runner. Both used the same sample window. Memory covers the app and its WebView2 children. Compare the columns within this table only. The Windows 11 laptop below has different drivers, display settings and workload.
+
+| State | 0.1.1 private working set | Candidate private working set | 0.1.1 private commit | Candidate private commit |
+| --- | ---: | ---: | ---: | ---: |
+| Tray, before opening the panel | 18.0 MiB | 12.3 MiB | 23.7 MiB | 17.7 MiB |
+| Full panel open | 109.9 MiB | 106.8 MiB | 152.9 MiB | 148.1 MiB |
+| Hidden for 3 seconds | 95.6 MiB | 92.4 MiB | 147.5 MiB | 143.8 MiB |
+| Hidden for 50 seconds | 27.9 MiB | 24.6 MiB | 34.4 MiB | 31.0 MiB |
+
+The median launch time to a visible, enabled slider was 1,041 ms for 0.1.1 and 997 ms for the candidate across three launches each. Opening the panel for the first time from the tray took 670 ms and 708 ms respectively. A quick reopen took 72 ms and 65 ms. Those last two comparisons are single observations. The sample is too small to establish a startup speed improvement.
+
+## Version 0.1.1 on Windows 11
 
 Tested on a Windows 11 x64 desktop with one display at 200% scaling. The checks below use the Windows dimming code and the embedded panel. A separate Playwright test exercises the bundled HTML with sample data.
 
@@ -72,7 +95,7 @@ Values for repeated trials are medians. In this run the test harness spent about
 
 After the timing loop, the harness sampled private committed memory with one 480 × 240 test window running in a separate process. The harness used 84.5 MiB at 100%, 84.4 MiB at 50%, 84.4 MiB at 125%, and 84.4 MiB after resetting. The color control was already warm. This check does not measure GPU memory or predict the cost of adding more brightened windows.
 
-Run `dotnet run --project tests -c Release -- --latency` on an unlocked desktop. Add `--cold` to skip preparation in the current build. Timing varies with system load, display refresh rate and graphics drivers.
+Run `dotnet run --project tests -c Release -- --latency` on a dedicated test desktop. Add `--cold` to skip preparation in the current build. Timing varies with system load, display refresh rate and graphics drivers.
 
 ## Memory and startup
 
@@ -105,11 +128,13 @@ The first two rows come from alternating builds during a busy session. They incl
 
 A four-second timeout reduced memory sooner, but reopening after that point required a fresh browser. The release keeps the 45-second timeout for quick access, requests [low memory use](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.memoryusagetargetlevel) while hidden, and clears the window list on hide.
 
-To reproduce, close Window Dimmer, keep another ordinary window open and run the following from the project root after building. The script launches and closes its own copy. Leave the panel visible during the startup checks.
+The current script defaults to a read-only snapshot. Running `.\tests\Measure-Memory.ps1` by itself never opens or closes the app.
+
+To reproduce the launch measurements, select **Compare the published EXE with the candidate** in the Windows workflow. For manual testing, use a dedicated, unlocked test desktop, close Window Dimmer, keep a sample window open and run the following after building. The `-Automate` switch repeatedly launches and closes the panel. Older releases can take keyboard focus during these checks.
 
 ```powershell
-.\tests\Measure-Memory.ps1 -Startup -Cycles 3
-.\tests\Measure-Memory.ps1 -Wait 50
+.\tests\Measure-Memory.ps1 -Automate -Startup -Cycles 3
+.\tests\Measure-Memory.ps1 -Automate -Wait 50
 ```
 
 ## Packaging and restarts

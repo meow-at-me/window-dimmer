@@ -100,8 +100,19 @@ internal static partial class Program
         var popup = new LevelPopup();
         var panel = new DimmerPanel(controller, new Settings(),
             () => [new WindowItem(target, "Editor", "Focus sample", null)], openAtStartup: true);
+        // Count only this process's indicator. An unintended hide/show cycle
+        // between two assertions would be invisible to an IsVisible check.
+        int shown = 0, hidden = 0;
+        EventProc observe = (_, kind, hwnd, id, child, _, _) =>
+        {
+            if (hwnd != popup.Handle || id != 0 || child != 0) return;
+            if (kind == 0x8002) shown++;
+            if (kind == 0x8003) hidden++;
+        };
+        var hook = SetWinEventHook(0x8002, 0x8003, 0, observe, (uint)Environment.ProcessId, 0, 0);
         try
         {
+            Check(hook != 0, "monitor indicator visibility in the test process");
             popup.Prepare(Appearance.Light);
             controller.Prepare();
             panel.Open();
@@ -124,8 +135,15 @@ internal static partial class Program
             }
             Pump(1100);
             Check(!popup.IsVisible && Focused() && lost == 0, "indicator timeout preserves focus");
+            Check(shown == 1 && hidden == 1, $"eight adjustments produced {shown} indicator show and {hidden} hide");
         }
-        finally { panel.Close(); popup.Close(); }
+        finally
+        {
+            if (hook != 0) UnhookWinEvent(hook);
+            GC.KeepAlive(observe);
+            panel.Close();
+            popup.Close();
+        }
     }
 
     private static void Preview()

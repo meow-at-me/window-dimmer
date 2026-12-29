@@ -14,10 +14,11 @@ For 64-bit Windows 11 or Windows 10 version 2004 and later. Tested on Windows 11
 2. **Open two windows.** In Chrome or Edge, press `Ctrl + N` to open a separate window. Place the two windows side by side.
 3. **Dim just one.** Point at the first window. Hold `Alt + Shift` and scroll down. Each notch lowers its level by 5 percentage points. The other window stays at 100%.
 4. **Restore it.** Hold the same keys and press the mouse wheel like a button. You can also click the percentage next to the window in the panel.
-
 5. **Brighten one window.** Scroll up past 100%, or drag the slider past the small vertical mark. Try **120%** on a dark editor. Click its percentage to restore the original picture.
 
 If you use a trackpad or a mouse without a middle button, open the panel and drag a slider. The app icon is in the notification area near the clock, sometimes under **Show hidden icons** (`^`). Running the EXE again also reopens the panel.
+
+**While you're typing**, opening the EXE leaves keyboard focus in your current app. Click the panel or open it from the tray before using `Tab`, the arrow keys or `Esc` there. The temporary percentage indicator ignores clicks and never asks for focus.
 
 ### What the numbers mean
 
@@ -64,7 +65,7 @@ PowerPoint's windowed and full-screen shows were checked on one display. If you 
 
 ### Sharing your screen
 
-**Capture exclusion is automatic in version 0.1.1.** Window Dimmer asks Windows to leave both the dimming and brightening layers and the temporary percentage indicator out of supported captures. It applies this rule at all times, so you do not have to tell the app when a meeting starts. If Windows cannot confirm exclusion for an adjustment layer, that window returns to 100% and the panel shows a warning.
+**Capture exclusion is automatic from version 0.1.1 onward.** Window Dimmer asks Windows to leave both the dimming and brightening layers and the temporary percentage indicator out of supported captures. It applies this rule at all times, so you do not have to tell the app when a meeting starts. If Windows cannot confirm exclusion for an adjustment layer, that window returns to 100% and the panel shows a warning.
 
 The [Windows capture setting](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) works with supported capture methods. Other recording methods and external capture devices can still show the local effect. The controls panel itself may appear in a desktop share. Hide it before presenting.
 
@@ -121,6 +122,7 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 | The wrong window changes | Mouse shortcuts follow the pointer. Keyboard shortcuts follow the active window. Click the intended window before using the keyboard. |
 | A window is missing | Open it on the current desktop, then reopen the panel. Background processes, most floating tools, shell surfaces and windows without a title are filtered out. |
 | A keyboard shortcut is unavailable | Choose another keyboard combination in Settings. Another application may already own the current one. |
+| Typing pauses or the screen flashes | Right-click the tray icon and choose **Pause dimming**. This hides adjustments and releases shortcuts. If it continues, choose **Quit Window Dimmer**. Note which app had focus and whether a percentage indicator or the main panel appeared. A screen recording can miss effects that Windows excludes from capture. |
 | Neither shortcut works | Use the sliders. Look for a warning in the panel and check that dimming is active. If the shortcuts are set to **Off**, choose a key pair in Settings. |
 | The settings could not be saved | Current changes work until you quit. Check that you can write to `%LOCALAPPDATA%\WindowDimmer`, then change a preference to retry. |
 | The panel moved off screen | Click the tray icon or run Window Dimmer again. It checks the available work area when reopened. |
@@ -129,6 +131,8 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 | A layer could not be excluded from capture | Leave the window at 100%. Check that your version of Windows supports capture exclusion, then try again. |
 
 ## What works and what needs more testing
+
+Version 0.1.2 adds a test for keyboard focus while a panel loads or a shortcut shows the level. The [Windows workflow](https://github.com/meow-at-me/window-dimmer/actions/workflows/windows.yml) also checks capture exclusion, fallback controls, overlapping windows and the installer upgrade.
 
 Version 0.1.1 was tested on Windows 11 x64 with real VS Code, Obsidian, PowerPoint, Word, Excel, Chrome and Edge windows. Tests also covered overlapping windows, changed window shapes, shortcut conflicts, damaged settings and recovery when the full panel fails. See [what was measured, simulated and left untested](docs/verification.md).
 
@@ -153,7 +157,9 @@ For the lightest start, enable **Launch at sign-in** and use the shortcuts. The 
 
 Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open can take a moment. Your adjustments and shortcuts keep working throughout.
 
-The portable file is larger in this version. Windows can load code directly from the file, which reduces the private memory used by the running app. The installer compresses the same EXE for download. See [memory and launch measurements](docs/verification.md#memory-and-startup) for results on the test laptop.
+The indicator uses a small native bitmap. Shortcuts and the indicator work without opening the panel. Windows loads code directly from the portable file to reduce private memory. The installer compresses the same EXE for download. See [memory and launch measurements](docs/verification.md) for results and limitations.
+
+To check memory while working, run `.\tests\Measure-Memory.ps1` from the repository in PowerShell. It reads the running app and its WebView2 processes without launching a panel, changing brightness or closing anything.
 
 <details>
 <summary><strong>Build from source and run tests</strong></summary>
@@ -178,12 +184,13 @@ dotnet run --project src
 
 Edit [the panel](ui/main.tsx) and [its theme](ui/styles.css), then rebuild the UI before restarting the app. The components use the [New York v4 registry](https://ui.shadcn.com/r/styles/new-york-v4/slider.json). Local changes point the `cn` import at [the shared helper](ui/lib/utils.ts) and label each slider thumb for screen readers. [DimmerPanel.cs](src/DimmerPanel.cs) handles the messages between the panel and Windows.
 
-Quit the running app before testing its global hotkeys. Run screen tests on an unlocked desktop. Keep the test windows unobstructed.
+**Use the [Windows checks workflow](https://github.com/meow-at-me/window-dimmer/actions/workflows/windows.yml) or a dedicated test desktop.** The interactive tests below open windows, register shortcuts and can interrupt typing or cause visible changes. The optional benchmark repeatedly opens and closes the panel. The first command runs just the basic checks. For interactive runs, quit the app first and leave the test desktop unlocked and unobstructed.
 
 ```powershell
 dotnet run --project tests -c Release
 dotnet run --project tests -c Release -- --edges --desktop --input --catalog
 dotnet run --project tests -c Release -- --capture --text
+dotnet run --project tests -c Release -- --focus
 dotnet run --project tests -c Release -- --latency
 dotnet run --project tests -c Release -- --fallback --preview --idle
 dotnet run --project tests -c Release -- --browsers
