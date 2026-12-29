@@ -63,13 +63,14 @@ internal sealed class LevelPopup : Window
 
     public void Display(Target target, int level, Appearance theme = Appearance.System)
     {
+        if (!Native.ExcludeOwnLayer(_handle)) { Dismiss(); return; }
         if (!IsVisible) Palette.Apply(this, theme);
         var frame = Native.Frame(target.Hwnd);
         var screen = Native.Monitor(Native.MonitorFromWindow(target.Hwnd, 2)).Bounds;
         var visible = frame.Intersect(screen);
         if (visible.Width <= 0 || visible.Height <= 0) return;
         _number.Text = $"{level}%";
-        _bar.Width = 88 * level / 100d;
+        _bar.Width = 88d * level / Brightness.Maximum;
         double scale = Native.GetDpiForWindow(_handle) / 96d;
         void Position()
         {

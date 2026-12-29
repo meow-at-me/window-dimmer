@@ -55,6 +55,16 @@
   }
 }
 [data-slot="slider"] { height: 24px; cursor: pointer; }
+/* 100% sits 90 of the 140 slider units from the left. */
+[data-slot="slider"][data-original="false"]::before {
+  content: "";
+  position: absolute;
+  left: 64.285714%;
+  height: 12px;
+  width: 1px;
+  background: color-mix(in srgb, var(--foreground) 45%, transparent);
+  pointer-events: none;
+}
 [data-slot="slider-track"][data-orientation="horizontal"] {
   height: 4px;
   background: color-mix(in srgb, var(--primary) 14%, transparent);

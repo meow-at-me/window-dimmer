@@ -90,6 +90,19 @@ internal static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint SendMessage(nint hwnd, uint msg, nint w, nint l);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetLayeredWindowAttributes(nint window, uint color, byte alpha, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern bool GetWindowDisplayAffinity(nint hwnd, out uint affinity);
+    internal const uint ExcludeFromCapture = 0x11;
+
+    // This applies only to Window Dimmer's own overlay and status popup. On older
+    // Windows builds the same value could cause a black rectangle in recordings.
+    internal static bool ExcludeOwnLayer(nint hwnd)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) || hwnd == 0) return false;
+        if (GetWindowDisplayAffinity(hwnd, out var value) && value == ExcludeFromCapture) return true;
+        return SetWindowDisplayAffinity(hwnd, ExcludeFromCapture) &&
+            GetWindowDisplayAffinity(hwnd, out value) && value == ExcludeFromCapture;
+    }
     [DllImport("user32.dll")] public static extern int SetWindowRgn(nint window, nint region, bool redraw);
     [DllImport("user32.dll")] public static extern int GetWindowRgn(nint window, nint region);
     [DllImport("gdi32.dll")] public static extern nint GetStockObject(int kind);

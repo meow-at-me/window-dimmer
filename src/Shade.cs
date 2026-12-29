@@ -5,7 +5,7 @@ using static WindowDimmer.Native;
 
 namespace WindowDimmer;
 
-// A click-through black window, immediately above its target in the same z-order band.
+// A click-through window immediately above its target in the same z-order band.
 // No ownership relationship with a different process, no modification of the target.
 internal sealed class Shade : IDisposable
 {
@@ -17,6 +17,7 @@ internal sealed class Shade : IDisposable
     private Rect _last;
     private bool _square;
     private uint _dpi;
+    private Lightness? _lightness;
     private readonly Target _identity;
     public nint Handle { get; private set; }
     public bool Alive => Handle != 0 && _identity.Alive;
@@ -50,16 +51,25 @@ internal sealed class Shade : IDisposable
         DwmSetWindowAttribute(Handle, 3, ref disableTransitions, sizeof(int));
     }
 
-    public static byte Alpha(int level) => (byte)(((100 - Math.Clamp(level, 10, 100)) * 255 + 50) / 100);
+    public static byte Alpha(int level) => (byte)((Math.Abs(100 - Math.Clamp(level, 10, Brightness.Maximum)) * 255 + 50) / 100);
 
     public void Set(int level)
     {
+        if ((level > 100) != (_lightness != null)) Hide();
+        if (level > 100)
+            _lightness ??= new Lightness(Handle);
+        else if (_lightness != null)
+        {
+            _lightness.Dispose();
+            _lightness = null;
+        }
         if (!SetLayeredWindowAttributes(Handle, 0, Alpha(level), 2)) throw new Win32Exception();
         Level = level;
     }
 
     public void Hide()
     {
+        _lightness?.Stop();
         if (IsWindowVisible(Handle)) ShowWindow(Handle, 0);
     }
 
@@ -97,6 +107,11 @@ internal sealed class Shade : IDisposable
         bool resize = _last.Width != frame.Width || _last.Height != frame.Height;
         if (checkClip || resize || !visible || square != _square || dpi != _dpi)
             Clip(target, frame, square, dpi);
+        if (_lightness != null && !_lightness.Align(frame))
+        {
+            Hide();
+            throw new Win32Exception();
+        }
         if (visible && previous == Handle && frame == _last && square == _square && dpi == _dpi) return;
 
         uint flags = Passive;
@@ -157,6 +172,7 @@ internal sealed class Shade : IDisposable
 
     public void Dispose()
     {
+        _lightness?.Dispose();
         if (Alive) DestroyWindow(Handle);
         Handle = 0;
     }

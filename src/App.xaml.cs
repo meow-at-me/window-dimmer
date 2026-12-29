@@ -49,6 +49,7 @@ public partial class App : Application
         _input = new Shortcuts(Change);
         _brightness.Changed += UpdateTray;
         CreateTray();
+        _brightness.Error += OnDimmingError;
         Configure();
         _wait = ThreadPool.RegisterWaitForSingleObject(_activate, (_, _) =>
             Dispatcher.BeginInvoke(() => { if (!_exiting) _panel.Open(); }), null, Timeout.Infinite, false);
@@ -92,7 +93,14 @@ public partial class App : Application
     {
         if (_brightness.Paused || !target.Alive || _exiting) return;
         _brightness.Set(target, delta == 0 ? 100 : _brightness.Level(target) + delta);
-        if (_settings.ShowLevel) (_popup ??= new()).Display(target, _brightness.Level(target), _settings.Theme);
+        if (_settings.ShowLevel && _brightness.Warning.Length == 0)
+            (_popup ??= new()).Display(target, _brightness.Level(target), _settings.Theme);
+    }
+
+    private void OnDimmingError(string message)
+    {
+        if (message.Length != 0) _popup?.Dismiss();
+        UpdateTray();
     }
 
     private void UpdateTray()
@@ -104,7 +112,8 @@ public partial class App : Application
             Configure();
         }
         _pause.Text = _paused ? "Resume dimming" : "Pause dimming";
-        _tray.Text = _paused ? "Window Dimmer · Paused" : $"Window Dimmer · {_brightness.Count} dimmed";
+        _tray.Text = _brightness.Warning.Length > 0 ? "Adjustment failed. Open Window Dimmer for details." :
+            _paused ? "Window Dimmer · Paused" : $"Window Dimmer · {_brightness.Count} adjusted";
     }
 
     private void Quit()
@@ -122,6 +131,7 @@ public partial class App : Application
         if (_brightness != null)
         {
             _brightness.Changed -= UpdateTray;
+            _brightness.Error -= OnDimmingError;
             _brightness.Dispose();
         }
         if (_tray != null)

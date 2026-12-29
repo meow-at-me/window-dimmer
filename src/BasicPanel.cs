@@ -89,7 +89,7 @@ internal sealed class BasicPanel : DockPanel
                     line.Children.Add(reset);
                     var slider = new Slider
                     {
-                        Minimum = 10, Maximum = 100, SmallChange = 5, LargeChange = 10,
+                        Minimum = 10, Maximum = Brightness.Maximum, SmallChange = 5, LargeChange = 10,
                         TickFrequency = 5, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true,
                         VerticalAlignment = VerticalAlignment.Center
                     };

@@ -110,7 +110,7 @@ internal sealed class DimmerPanel : Window
         if (IsVisible) { Fit(); Activate(); return; }
         _settingsOpen = false;
         _login = Settings.AtLogin();
-        _warning = _shortcuts;
+        _warning = _brightness.Warning.Length > 0 ? _brightness.Warning : _shortcuts;
         Native.GetCursorPos(out var point);
         var work = PanelPlacement.WorkArea(Native.MonitorFromPoint(point, 2));
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
@@ -343,7 +343,7 @@ internal sealed class DimmerPanel : Window
         switch (cmd.action)
         {
             case "level":
-                if (_brightness.Paused || cmd.value is not int level || level is < 10 or > 100 || level % 5 != 0) return;
+                if (_brightness.Paused || cmd.value is not int level || level is < 10 or > Brightness.Maximum || level % 5 != 0) return;
                 var item = _items.Find(w => _rowIds[w.Target] == cmd.id);
                 if (item != null) _brightness.Set(item.Target, level);
                 return;
@@ -402,7 +402,7 @@ internal sealed class DimmerPanel : Window
 
     private void Warn(string warning)
     {
-        _warning = warning;
+        _warning = warning.Length > 0 ? warning : _shortcuts;
         Fit();
         ScheduleUpdate();
     }

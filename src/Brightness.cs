@@ -9,7 +9,9 @@ namespace WindowDimmer;
 
 internal sealed class Brightness : IDisposable
 {
+    internal const int Maximum = 150;
     private readonly Dictionary<Target, Shade> _shades = new();
+    private readonly Func<nint, bool> _exclude;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly DispatcherTimer _repair;
     private readonly EventProc _callback;
@@ -19,9 +21,11 @@ internal sealed class Brightness : IDisposable
     public int Count => _shades.Count;
     public event Action? Changed;
     public event Action<string>? Error;
+    public string Warning { get; private set; } = "";
 
-    public Brightness()
+    public Brightness(Func<nint, bool>? exclude = null)
     {
+        _exclude = exclude ?? ExcludeOwnLayer;
         _callback = OnWindowEvent;
         _repair = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(260) };
         _repair.Tick += (_, _) => Refresh();
@@ -33,7 +37,7 @@ internal sealed class Brightness : IDisposable
     public void Set(Target target, int value)
     {
         if (!target.Alive) { Remove(target); return; }
-        int level = Math.Clamp(value, 10, 100);
+        int level = Math.Clamp(value, 10, Maximum);
         if (level == 100)
         {
             Remove(target);
@@ -51,17 +55,35 @@ internal sealed class Brightness : IDisposable
                 shade.Dispose();
                 _shades[target] = shade = new Shade();
             }
-            else if (shade.Level == level) return;
-            shade.Set(level);
+            if (shade.Level != level) shade.Set(level);
+            if (!CheckExclusion(target, shade)) return;
             shade.Follow(target.Hwnd, Paused);
         }
-        catch (Win32Exception)
+        catch (Exception error) when (error is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
             Remove(target);
-            Error?.Invoke("Could not dim this window. Try reopening it.");
+            Warn(level > 100 ? "Windows could not brighten this window. It stays at 100%." :
+                "Could not dim this window. Try reopening it.");
             return;
         }
+        if (Warning.Length != 0) Warn("");
         Changed?.Invoke();
+    }
+
+    private void Warn(string message)
+    {
+        Warning = message;
+        Error?.Invoke(message);
+    }
+
+    private bool CheckExclusion(Target target, Shade shade)
+    {
+        // Never show a new layer before Windows has confirmed its exclusion.
+        // Recheck on the repair timer and before restoring a hidden layer.
+        if (_exclude(shade.Handle)) return true;
+        Remove(target);
+        Warn("Windows could not exclude the dimming layer from capture. This window stays at 100%.");
+        return false;
     }
 
     public void SetPaused(bool value)
@@ -113,7 +135,17 @@ internal sealed class Brightness : IDisposable
         {
             if (!pair.Key.Alive) Remove(pair.Key);
             else if (!pair.Value.Alive) Set(pair.Key, pair.Value.Level);
-            else pair.Value.Follow(pair.Key.Hwnd, Paused, checkClip);
+            else
+            {
+                if (!Paused && (checkClip || !IsWindowVisible(pair.Value.Handle)) && !CheckExclusion(pair.Key, pair.Value))
+                    continue;
+                try { pair.Value.Follow(pair.Key.Hwnd, Paused, checkClip); }
+                catch (Win32Exception)
+                {
+                    Remove(pair.Key);
+                    Warn("Windows could not refresh the brightness effect. This window is back at 100%.");
+                }
+            }
         }
     }
 
@@ -138,6 +170,7 @@ internal sealed class Brightness : IDisposable
         foreach (var shade in _shades.Values) shade.Dispose();
         _shades.Clear();
         Paused = false;
+        if (Warning.Length != 0) Warn("");
         Changed?.Invoke();
     }
 

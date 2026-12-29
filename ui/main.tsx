@@ -48,13 +48,14 @@ function WindowControl({ item, paused }: { item: Item; paused: boolean }) {
       {item.icon ? <img className="size-5 shrink-0" draggable="false" src={item.icon} alt="" /> : <AppWindow className="size-5" />}
       <span className="max-w-[42%] truncate text-[14px] font-medium tracking-[-0.018em]">{item.app}</span>
       <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground" title={item.title}>{item.title}</span>
-      <Tip text="Reset to 100%">
+      <Tip text="Reset to original brightness (100%)">
         <Button variant="outline" size="xs" className="h-[25px] w-[55px] font-mono font-normal text-[12px] tabular-nums"
           aria-label={"Reset " + identity} disabled={paused}
           onClick={() => send("level", { id: item.id, value: 100 })}>{level}%</Button>
       </Tip>
     </div>
-    <Slider min={10} max={100} step={5} value={[level]} aria-label={identity} disabled={paused}
+    <Slider min={10} max={150} step={5} value={[level]} aria-label={identity} disabled={paused}
+      data-original={level === 100 ? "true" : "false"}
       onValueChange={([value]) => {
         setDrag(value)
         send("level", { id: item.id, value })
@@ -69,7 +70,7 @@ function Keys({ state }: { state: State }) {
   const mods = wheel ? state.wheel : state.keysReady === false ? "Off" : state.keys
   if (state.settings) return <span>Window Dimmer 0.1.1</span>
   if (state.paused) return <span>Dimming paused</span>
-  if (mods === "Off") return <span>{state.count} dimmed</span>
+  if (mods === "Off") return <span>{state.count} adjusted</span>
   return <Tip text={wheel ? "Hold both keys and scroll over a window. Middle-click to reset." : "Adjust the active window. Press Home with the same keys to reset."}>
     <KbdGroup className="gap-1">
       {mods.split(" + ").map(key => <Kbd key={key} className="border px-1.5">{key}</Kbd>)}
