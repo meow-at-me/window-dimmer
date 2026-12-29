@@ -110,7 +110,7 @@ internal static partial class Program
         Compare("Dimmed to 50%", original);
         var indicator = new LevelPopup();
         indicator.Display(target, 50);
-        var popup = new System.Windows.Interop.WindowInteropHelper(indicator).Handle;
+        var popup = indicator.Handle;
         Check(indicator.IsVisible && GetWindowDisplayAffinity(popup, out var affinity) && affinity == ExcludeFromCapture,
             "level indicator visible locally and excluded");
         Compare("While the indicator is visible", original);

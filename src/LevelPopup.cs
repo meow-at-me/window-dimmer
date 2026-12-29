@@ -1,117 +1,136 @@
 using System;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Interop;
-using System.Windows.Media;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using System.Windows.Threading;
+using static WindowDimmer.Native;
 
 namespace WindowDimmer;
 
-internal sealed class LevelPopup : Window
+// The indicator is a single click-through bitmap. No WPF window, focusable
+// controls or rendering thread are needed for a tray-only session.
+internal sealed class LevelPopup : NativeWindow
 {
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint obj);
+    [DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(nint hwnd, nint dest,
+        ref Native.Point origin, ref Native.Point size, nint src, ref Native.Point offset, uint key, ref uint blend, uint flags);
+
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(950) };
-    private readonly TextBlock _number;
-    private readonly Border _bar;
-    private readonly nint _handle;
-    private readonly TextBlock _sun;
-    private readonly Border _track;
-    private readonly HwndSource _source;
-    private bool? _dark;
+    private bool _dark;
+    private int _lastLevel;
+    private uint _dpi;
+    public bool IsVisible => IsWindowVisible(Handle);
 
     public LevelPopup()
     {
-        ShowActivated = false;
-        ShowInTaskbar = false;
-        Topmost = true;
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
-        IsHitTestVisible = false;
-        Width = 202;
-        Height = 56;
-
-        _number = new TextBlock
+        CreateHandle(new CreateParams
         {
-            Foreground = Brushes.White, FontSize = 17, FontWeight = FontWeights.SemiBold,
-            Width = 55, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center
-        };
-        _bar = new Border { HorizontalAlignment = HorizontalAlignment.Left, Height = 6, CornerRadius = new(3) };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        row.Children.Add(_sun = new TextBlock { Text = "\uE706", FontSize = 20, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(_track = new Border { Child = _bar, Height = 6, Width = 88, CornerRadius = new(3), Margin = new Thickness(10, 0, 0, 0) });
-        row.Children.Add(_number);
-        var box = new Border { BorderThickness = new(1), CornerRadius = new(14), Child = row };
-        Content = box;
-        box.SetResourceReference(Border.BackgroundProperty, "Canvas");
-        box.SetResourceReference(Border.BorderBrushProperty, "Rim");
-        _number.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        _sun.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
-        _track.SetResourceReference(Border.BackgroundProperty, "Track");
-        _bar.SetResourceReference(Border.BackgroundProperty, "Accent");
-        _handle = new WindowInteropHelper(this).EnsureHandle();
-        _source = HwndSource.FromHwnd(_handle)!;
-        _source.AddHook(PassThrough);
-        Native.MakePassive(_handle);
+            Style = unchecked((int)0x80000000), // WS_POPUP
+            ExStyle = ExToolWindow | ExNoActivate | 0x80000 | 0x20, // layered, transparent
+            Width = 1, Height = 1
+        });
         _timer.Tick += (_, _) => Dismiss();
     }
 
-    private void StyleFor(Appearance theme)
+    protected override void WndProc(ref Message message)
     {
-        bool dark = Palette.IsDark(theme);
-        if (_dark == dark) return;
-        _dark = dark;
-        Palette.Apply(this, dark ? Appearance.Dark : Appearance.Light);
-        var surface = ((SolidColorBrush)Resources["Canvas"]).Clone();
-        surface.Opacity = 0.90;
-        surface.Freeze();
-        Resources["Canvas"] = surface;
+        if (message.Msg == 0x84) { message.Result = -1; return; } // HTTRANSPARENT
+        if (message.Msg == 0x21) { message.Result = 3; return; }  // MA_NOACTIVATE
+        base.WndProc(ref message);
+    }
+
+    internal static Bitmap Render(int level, bool dark, float scale)
+    {
+        var bitmap = new Bitmap((int)Math.Round(202 * scale), (int)Math.Round(56 * scale), PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(bitmap);
+        g.ScaleTransform(scale, scale);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var surface = new SolidBrush(Color.FromArgb(230, dark ? Color.FromArgb(13, 13, 13) : Color.White));
+        using var ink = new SolidBrush(dark ? Color.WhiteSmoke : Color.FromArgb(17, 17, 17));
+        using var rim = new Pen(dark ? Color.FromArgb(43, 43, 43) : Color.FromArgb(229, 229, 229));
+        using var track = new SolidBrush(dark ? Color.FromArgb(48, 48, 48) : Color.FromArgb(222, 222, 222));
+        void Fill(Brush brush, RectangleF rect, float radius, Pen? border = null)
+        {
+            using var path = new GraphicsPath();
+            path.AddRoundedRectangle(rect, new SizeF(radius, radius));
+            g.FillPath(brush, path);
+            if (border != null) g.DrawPath(border, path);
+        }
+        Fill(surface, new RectangleF(.5f, .5f, 201, 55), 14, rim);
+        Fill(track, new RectangleF(46, 25, 88, 6), 3);
+        Fill(ink, new RectangleF(46, 25, 88f * level / Brightness.Maximum, 6), 3);
+        using var symbol = new Font("Segoe MDL2 Assets", 20, GraphicsUnit.Pixel);
+        using var digits = new Font("Segoe UI Semibold", 17, GraphicsUnit.Pixel);
+        using var align = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center };
+        g.DrawString("\uE706", symbol, ink, new RectangleF(9, 4, 30, 48), align);
+        align.Alignment = StringAlignment.Far;
+        g.DrawString($"{level}%", digits, ink, new RectangleF(134, 4, 57, 48), align);
+        return bitmap;
+    }
+
+    private bool PaintLevel(int level, bool dark, uint dpi, Native.Point origin)
+    {
+        using var bitmap = Render(level, dark, dpi / 96f);
+        var size = new Native.Point(bitmap.Width, bitmap.Height);
+        Native.Point offset = default;
+        uint blend = 0x01FF0000; // AC_SRC_OVER, full opacity, per-pixel alpha
+        nint image = bitmap.GetHbitmap(Color.FromArgb(0));
+        nint dc = CreateCompatibleDC(0);
+        nint old = SelectObject(dc, image);
+        try
+        {
+            if (old == 0 || !UpdateLayeredWindow(Handle, 0, ref origin, ref size, dc, ref offset, 0, ref blend, 2)) return false;
+            (_lastLevel, _dark, _dpi) = (level, dark, dpi);
+            return true;
+        }
+        finally
+        {
+            if (old != 0) SelectObject(dc, old);
+            DeleteDC(dc);
+            DeleteObject(image);
+        }
     }
 
     internal void Prepare(Appearance theme)
     {
-        if (IsVisible) return;
-        StyleFor(theme);
-        Native.ExcludeOwnLayer(_handle);
-        _number.Text = "100%";
-        // Resolve fonts, templates and layout while still hidden.
-        var box = (Border)Content;
-        box.Measure(new Size(Width, Height));
-        box.Arrange(new Rect(0, 0, Width, Height));
-        box.UpdateLayout();
-    }
-
-    private nint PassThrough(nint hwnd, int msg, nint w, nint l, ref bool handled)
-    {
-        if (msg == 0x84) { handled = true; return -1; }
-        return 0;
+        if (!IsVisible && ExcludeOwnLayer(Handle))
+            PaintLevel(100, Palette.IsDark(theme), Math.Max(96, GetDpiForWindow(Handle)), default);
     }
 
     public void Display(Target target, int level, Appearance theme = Appearance.System)
     {
-        if (!Native.ExcludeOwnLayer(_handle)) { Dismiss(); return; }
-        if (!IsVisible) StyleFor(theme);
-        var frame = Native.Frame(target.Hwnd);
-        var screen = Native.Monitor(Native.MonitorFromWindow(target.Hwnd, 2)).Bounds;
-        var visible = frame.Intersect(screen);
-        if (visible.Width <= 0 || visible.Height <= 0) return;
-        _number.Text = $"{level}%";
-        _bar.Width = 88d * level / Brightness.Maximum;
-        double scale = Native.GetDpiForWindow(_handle) / 96d;
-        void Position()
+        if (!ExcludeOwnLayer(Handle)) { Dismiss(); return; }
+        var monitor = MonitorFromWindow(target.Hwnd, 2);
+        var area = Monitor(monitor).Bounds;
+        var visible = Frame(target.Hwnd).Intersect(area);
+        if (visible.Width <= 0 || visible.Height <= 0) { Dismiss(); return; }
+        bool dark = IsVisible ? _dark : Palette.IsDark(theme);
+        if (MonitorFromWindow(Handle, 2) != monitor)
         {
-            int width = (int)Math.Round(Width * scale), height = (int)Math.Round(Height * scale);
-            int x = Math.Clamp(visible.Left + (visible.Width - width) / 2, screen.Left, Math.Max(screen.Left, screen.Right - width));
-            int y = Math.Clamp(visible.Top + (visible.Height - height) / 2, screen.Top, Math.Max(screen.Top, screen.Bottom - height));
-            Native.SetWindowPos(_handle, Native.Topmost, x, y, 0, 0, Native.NoSize | Native.NoActivate);
+            Dismiss();
+            SetWindowPos(Handle, 0, visible.Left, visible.Top, 0, 0, NoSize | NoActivate | NoZOrder);
         }
-        Position();
-        if (!IsVisible) Show();
-        scale = Native.GetDpiForWindow(_handle) / 96d;
-        Position();
+        uint dpi = Math.Max(96, GetDpiForWindow(Handle));
+        int width = (int)Math.Round(202 * dpi / 96d), height = (int)Math.Round(56 * dpi / 96d);
+        var point = new Native.Point(
+            Math.Clamp(visible.Left + (visible.Width - width) / 2, area.Left, Math.Max(area.Left, area.Right - width)),
+            Math.Clamp(visible.Top + (visible.Height - height) / 2, area.Top, Math.Max(area.Top, area.Bottom - height)));
+        if ((_lastLevel != level || _dark != dark || _dpi != dpi) && !PaintLevel(level, dark, dpi, point))
+        {
+            Dismiss();
+            return;
+        }
+        SetWindowPos(Handle, Topmost, point.X, point.Y, 0, 0, NoSize | NoActivate | Show);
         _timer.Stop();
         _timer.Start();
     }
 
-    public void Dismiss() { _timer.Stop(); Hide(); }
+    public void Dismiss() { _timer.Stop(); if (IsVisible) ShowWindow(Handle, 0); }
+    public void Close() { _timer.Stop(); DestroyHandle(); }
 }

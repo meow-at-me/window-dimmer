@@ -138,6 +138,7 @@ public partial class App : Application
         _wait?.Unregister(null);
         _activate?.Dispose();
         _input?.Dispose();
+        _popup?.Close();
         if (_brightness != null)
         {
             _brightness.Changed -= UpdateTray;

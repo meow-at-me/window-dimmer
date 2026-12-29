@@ -30,16 +30,17 @@ jobs:
           node-version: 24
       - name: Build UI and check the Windows host
         run: |
+          dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
           npm.cmd --prefix ui ci --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm.cmd --prefix ui run build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project tests -c Release -- --input --fallback --preview
-      - name: Build portable and installer packages
-        run: .\build.ps1 -UseBuiltPanel
       - name: Desktop checks on the runner
         run: |
           dotnet run --project tests -c Release --no-build -- --edges --idle --desktop --capture --text
+      - name: Build portable and installer packages
+        run: .\build.ps1 -UseBuiltPanel
       - name: Compare startup and memory
         if: inputs.benchmark
         env:

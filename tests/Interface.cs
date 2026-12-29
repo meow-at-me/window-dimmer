@@ -241,16 +241,12 @@ internal static partial class Program
             foreach (var theme in new[] { Appearance.Light, Appearance.Dark })
             {
                 popup.Prepare(theme);
-                var box = (Border)popup.Content;
-                var bitmap = new RenderTargetBitmap(202, 56, 96, 96, PixelFormats.Pbgra32);
-                bitmap.Render(box);
-                byte[] bytes = new byte[202 * 56 * 4];
-                bitmap.CopyPixels(bytes, 202 * 4, 0);
-                int background = bytes[4 * (28 * 202 + 6) + 3];
+                using var bitmap = LevelPopup.Render(100, theme == Appearance.Dark, 1);
+                int background = bitmap.GetPixel(6, 28).A;
                 int text = 0;
                 for (int y = 10; y < 46; y++)
                 for (int x = 144; x < 194; x++)
-                    text = Math.Max(text, (int)bytes[4 * (y * 202 + x) + 3]);
+                    text = Math.Max(text, (int)bitmap.GetPixel(x, y).A);
                 Check(background is >= 228 and <= 231 && text == 255 && !popup.IsVisible,
                     $"{theme} popup background alpha {background}, opaque percentage alpha {text}");
             }

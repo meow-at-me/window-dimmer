@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Interop;
+using System.Windows.Forms;
 using System.Windows.Threading;
 using static WindowDimmer.Native;
 
@@ -32,7 +32,17 @@ internal sealed class Shortcuts : IDisposable
 {
     private const int FirstKey = 0x4d00;
     private static readonly uint[] VirtualKeys = [0x21, 0x22, 0x24]; // PageUp, PageDown, Home
-    private readonly HwndSource _listener;
+    // A message-only HWND receives WM_HOTKEY without starting WPF's renderer.
+    private sealed class Listener(Shortcuts owner) : NativeWindow
+    {
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x0312 && owner.OnHotKey(message.WParam, message.LParam)) return;
+            base.WndProc(ref message);
+        }
+    }
+
+    private readonly Listener _listener;
     private readonly Action<Target, int> _change;
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     private readonly Dispatcher _mouse;
@@ -51,11 +61,8 @@ internal sealed class Shortcuts : IDisposable
     public Shortcuts(Action<Target, int> change)
     {
         _change = change;
-        _listener = new HwndSource(new HwndSourceParameters("WindowDimmer.Input")
-        {
-            ParentWindow = -3, WindowStyle = 0, Width = 0, Height = 0
-        });
-        _listener.AddHook(OnMessage);
+        _listener = new Listener(this);
+        _listener.CreateHandle(new CreateParams { Parent = -3, Caption = "WindowDimmer.Input" });
         _mouseProc = OnMouse;
         // Keep the low-level mouse callback independent of WPF rendering and icon I/O.
         using var ready = new ManualResetEventSlim();
@@ -108,17 +115,17 @@ internal sealed class Shortcuts : IDisposable
         for (int i = 0; i < VirtualKeys.Length; i++) UnregisterHotKey(_listener.Handle, FirstKey + i);
     }
 
-    private nint OnMessage(nint hwnd, int msg, nint w, nint l, ref bool handled)
+    private bool OnHotKey(nint w, nint l)
     {
         int index = (int)w - FirstKey;
-        if (msg == 0x0312 && _enabled && KeyboardReady && _keys != Mods.None && (uint)index < VirtualKeys.Length
+        if (_enabled && KeyboardReady && _keys != Mods.None && (uint)index < VirtualKeys.Length
             && ((uint)l & 0xffff) == (uint)_keys && ((uint)l >> 16) == VirtualKeys[index])
         {
-            handled = true;
             var target = WindowCatalog.Identify(GetForegroundWindow());
             if (target != default) _change(target, index switch { 0 => 5, 1 => -5, _ => 0 });
+            return true;
         }
-        return 0;
+        return false;
     }
 
     private static bool Pressed(int key) => GetAsyncKeyState(key) < 0;
@@ -187,6 +194,6 @@ internal sealed class Shortcuts : IDisposable
         _mouse.BeginInvokeShutdown(DispatcherPriority.Send);
         _thread.Join(1000);
         Unregister();
-        _listener.Dispose();
+        _listener.DestroyHandle();
     }
 }

@@ -34,10 +34,10 @@ try {
 
     # File-backed runtime pages stay shareable. Compress the installer instead.
     Invoke-DimmerDotnet publish src -c Release -r win-x64 --self-contained true `
-        -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false `
-        -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false `
-        -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None `
-        -p:DebugSymbols=false -o artifacts\portable
+        '-p:PublishSingleFile=true' '-p:EnableCompressionInSingleFile=false' `
+        '-p:PublishReadyToRun=true' '-p:PublishReadyToRunComposite=false' `
+        '-p:IncludeNativeLibrariesForSelfExtract=true' '-p:DebugType=None' `
+        '-p:DebugSymbols=false' -o artifacts\portable
 
     $out = New-Item -ItemType Directory -Force -Path 'artifacts\release'
     $files = @('WindowDimmer.exe')
