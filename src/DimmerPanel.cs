@@ -236,7 +236,7 @@ internal sealed class DimmerPanel : Window
     private void Fit()
     {
         int extra = _warning == "" ? 0 : 60;
-        int height = (_settingsOpen || _basic != null ? 548 : 128 + 76 * Math.Clamp(_items.Count, 2, 6)) + extra;
+        int height = (_settingsOpen ? 548 : (_basic != null ? 204 : 128) + 76 * Math.Clamp(_items.Count, 2, 6)) + extra;
         if (!_positioned) { Height = height; return; }
         nint hwnd = new WindowInteropHelper(this).Handle;
         var work = PanelPlacement.WorkArea(Native.MonitorFromWindow(hwnd, 2));

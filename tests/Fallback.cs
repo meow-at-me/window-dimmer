@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Forms = System.Windows.Forms;
 using static WindowDimmer.Native;
@@ -98,6 +100,43 @@ internal static partial class Program
         basic.SliderFor(second).Value = 125;
         Pump();
         Check(brightness.Level(first) == 60 && brightness.Level(second) == 125, "native lightness above 100%");
+        var slider = basic.SliderFor(first);
+        Check(slider.Template.FindName("PART_Track", slider) is Track track &&
+            track.Thumb.ActualWidth == 14 && track.Value == 60 && track.Maximum == Brightness.Maximum,
+            "native slider uses the thin track and follows the active level");
+        Check(basic.WindowList.ScrollableHeight == 0, "two native controls fit without scrolling");
+        Directory.CreateDirectory("artifacts");
+        void Snapshot(string name)
+        {
+            basic.UpdateLayout();
+            var bitmap = new RenderTargetBitmap((int)panel.Width * 2, (int)panel.Height * 2, 192, 192,
+                System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render(basic);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine("artifacts", $"basic-{name}.png"));
+            encoder.Save(file);
+        }
+        foreach (var theme in new[] { Appearance.Light, Appearance.Dark })
+        {
+            Palette.Apply(panel, theme);
+            Pump();
+            Snapshot(theme.ToString());
+        }
+        Click((Button)((DockPanel)basic.Rows.Children[0]).Children[0]);
+        Check(brightness.Level(first) == 100 && brightness.Level(second) == 125, "percentage restores just its own window");
+        for (int n = 3; n <= 16; n++)
+            samples.Add(new(new Target(0, 0, (uint)n), $"Deck {n} " + new string('W', 110), "PowerPoint", null));
+        panel.Reload();
+        Pump();
+        basic.WindowList.ScrollToEnd();
+        Pump();
+        Check(basic.RowCount == 16 && basic.WindowList.VerticalOffset > 0 && basic.WindowList.ScrollableWidth == 0,
+            "many native rows scroll vertically and long titles fit");
+        Snapshot("Scrolled");
+        samples.RemoveRange(2, samples.Count - 2);
+        panel.Reload();
+        Pump();
         basic.SliderFor(second).Value = 35;
         Click(basic.Pause);
         Check(brightness.Paused && !basic.SliderFor(first).IsEnabled, "native pause locks the sliders");

@@ -22,7 +22,7 @@ The checks compare Windows' pointer target before and after dimming. They pass w
 | Suite | Result |
 | --- | --- |
 | [Edge cases](../tests/Edges.cs) | **57 of 57 passed.** The suite includes settings, positioning, invalid windows, shape changes, stacking, pause and reset. |
-| [WebView2 recovery](../tests/Fallback.cs) | **14 of 14 recovery checks passed.** Tests inject a failed or delayed initialization, cancel a real WebView2 navigation and retry using a working runtime. They exercise native sliders, pause, resume, reset, hiding, retry, late completions and closing during startup. |
+| [WebView2 recovery](../tests/Fallback.cs) | **18 of 18 recovery checks passed.** Tests inject a failed or delayed initialization, cancel a real WebView2 navigation and retry using a working runtime. They exercise native sliders, individual and global resets, a 16-window list with long titles, pause, resume, hiding, retry, late completions and closing during startup. |
 | [Input and panel](../tests/Interface.cs) | Keyboard registration conflicts, rollback after a partial registration, a locked settings file, old slider messages, missing shortcuts, themes and real WebView2 controls passed. |
 | [Desktop](../tests/Program.cs) | With capture exclusion enabled, the white sample stayed at 255 in a desktop capture of two overlapping windows adjusted to 50% and 80%. The test also checks the actual opacity and stacking of both layers. |
 | [Panel layout](../tests/test_panel.py) | Headless Edge passed the 4 px track, 14 px thumb, 24 px interaction area, empty list, 80 rows, long Unicode titles, reordered rows, window removal during dragging, arrow keys and narrow widths. |

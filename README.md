@@ -15,9 +15,9 @@ For 64-bit Windows 11 or Windows 10 version 2004 and later. Tested on Windows 11
 3. **Dim just one.** Point at the first window. Hold `Alt + Shift` and scroll down. Each notch lowers its level by 5 percentage points. The other window stays at 100%.
 4. **Restore it.** Hold the same keys and press the mouse wheel like a button. You can also click the percentage next to the window in the panel.
 
-If you use a trackpad or a mouse without a middle button, open the panel and drag a slider. The app icon is in the notification area near the clock, sometimes under **Show hidden icons** (`^`). Running the EXE again also reopens the panel.
-
 5. **Brighten one window.** Scroll up past 100%, or drag the slider past the small vertical mark. Try **120%** on a dark editor. Click its percentage to restore the original picture.
+
+If you use a trackpad or a mouse without a middle button, open the panel and drag a slider. The app icon is in the notification area near the clock, sometimes under **Show hidden icons** (`^`). Running the EXE again also reopens the panel.
 
 ### What the numbers mean
 
@@ -93,6 +93,13 @@ Changes save immediately. Appearance and control preferences live in `%LOCALAPPD
 The downloads include the .NET runtime. The full panel uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download). You don't need Node.js, Git or a development environment to run the app.
 
 If the full panel fails to start or takes longer than 12 seconds, **Basic controls** lets you adjust individual windows, pause, resume, reset and quit. Select **Retry panel** to return to the full interface without resetting your windows. If the problem repeats, install or repair the Evergreen WebView2 Runtime. Settings are available in the full interface.
+
+<details>
+<summary>See Basic controls in Light and Dark mode</summary>
+
+<img src="docs/basic-light.png" width="45%" alt="Light recovery panel with two PowerPoint windows at 60% and 125%"> <img src="docs/basic-dark.png" width="45%" alt="Dark recovery panel with a Retry panel button and independent sliders">
+
+</details>
 
 The early builds are unsigned. If Windows shows an unfamiliar publisher warning, verify the download before deciding whether to run it. In PowerShell, from the download folder, run the command for your file and compare its hash with [SHA256SUMS.txt](https://github.com/meow-at-me/window-dimmer/releases/latest/download/SHA256SUMS.txt) from the same release.
 

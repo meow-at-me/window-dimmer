@@ -33,6 +33,7 @@ internal static class Palette
         }
         Set("Canvas", "#FFFFFF", "#0D0D0D");
         Set("Ink", "#0A0A0A", "#FAFAFA");
+        Set("Muted", "#656565", "#A1A1A1");
         Set("Rim", "#E5E5E5", "#2B2B2B");
         Set("Track", "#DEDEDE", "#303030");
         Set("Accent", "#171717", "#EDEDED");
