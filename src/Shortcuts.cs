@@ -12,9 +12,12 @@ internal sealed class WheelSteps
 {
     private Target _target;
     private int _delta;
-    public int Take(Target target, int delta)
+    private long _last;
+    public int Take(Target target, int delta, long? timestamp = null)
     {
-        if (_target != target || Math.Sign(delta) != Math.Sign(_delta)) Clear();
+        long now = timestamp ?? Environment.TickCount64;
+        if (_target != target || Math.Sign(delta) != Math.Sign(_delta) || now - _last > 750) Clear();
+        _last = now;
         _target = target;
         _delta += delta;
         int steps = _delta / 120;
@@ -37,6 +40,8 @@ internal sealed class Shortcuts : IDisposable
     private readonly MouseProc _mouseProc;
     private readonly WheelSteps _steps = new();
     private Mods _modifiers;
+    private Mods _keys;
+    private volatile int _revision;
     private nint _hook;
     private bool _middleDown;
     private volatile bool _enabled = true;
@@ -70,6 +75,7 @@ internal sealed class Shortcuts : IDisposable
     public void Configure(Settings settings, bool paused)
     {
         _enabled = !paused;
+        _keys = paused ? Mods.None : settings.Keys;
         Unregister();
         KeyboardReady = true;
         if (!paused && settings.Keys != Mods.None)
@@ -84,6 +90,7 @@ internal sealed class Shortcuts : IDisposable
         }
         MouseReady = _mouse.Invoke(() =>
         {
+            _revision++;
             _modifiers = paused ? Mods.None : settings.Wheel;
             _steps.Clear();
             if (_modifiers == Mods.None)
@@ -104,7 +111,8 @@ internal sealed class Shortcuts : IDisposable
     private nint OnMessage(nint hwnd, int msg, nint w, nint l, ref bool handled)
     {
         int index = (int)w - FirstKey;
-        if (msg == 0x0312 && _enabled && (uint)index < VirtualKeys.Length)
+        if (msg == 0x0312 && _enabled && KeyboardReady && _keys != Mods.None && (uint)index < VirtualKeys.Length
+            && ((uint)l & 0xffff) == (uint)_keys && ((uint)l >> 16) == VirtualKeys[index])
         {
             handled = true;
             var target = WindowCatalog.Identify(GetForegroundWindow());
@@ -130,10 +138,13 @@ internal sealed class Shortcuts : IDisposable
             _middleDown = false;
             return 1;
         }
-        if (code >= 0 && _enabled && (message == wheel || message == middleDown) && Held() == _modifiers)
+        if (code >= 0 && _enabled && (message == wheel || message == middleDown))
         {
             var ev = Marshal.PtrToStructure<MouseEvent>(data);
-            if (AdjustAt(ev.Location, message == middleDown ? 0 : (short)(ev.Data >> 16))) return 1;
+            int delta = message == middleDown ? 0 : (short)(ev.Data >> 16);
+            if (_modifiers == Mods.None || Held() != _modifiers || (message == wheel && delta == 0))
+                _steps.Clear();
+            else if (AdjustAt(ev.Location, delta)) return 1;
         }
         return CallNextHookEx(0, code, message, data);
     }
@@ -142,7 +153,7 @@ internal sealed class Shortcuts : IDisposable
     {
         if (!_enabled) return false;
         var target = WindowCatalog.Identify(GetAncestor(WindowFromPoint(point), 2));
-        if (target == default) return false;
+        if (target == default) { _steps.Clear(); return false; }
         int delta = 0;
         if (wheelDelta == 0)
         {
@@ -154,9 +165,10 @@ internal sealed class Shortcuts : IDisposable
             delta = 5 * _steps.Take(target, wheelDelta);
             if (delta == 0) return true;
         }
+        int revision = _revision;
         _ui.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (_enabled && target.Alive) _change(target, delta);
+            if (_enabled && revision == _revision && target.Alive) _change(target, delta);
         });
         return true;
     }

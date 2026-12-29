@@ -14,6 +14,7 @@ type Item = { id: number; app: string; title: string; icon?: string; level: numb
 type State = {
   windows: Item[]; paused: boolean; dark: boolean; settings: boolean; warning: string
   theme: string; wheel: string; keys: string; indicator: boolean; login: boolean; count: number
+  wheelReady: boolean; keysReady: boolean
 }
 type Command = { action: string; id?: number; value?: number; option?: string }
 type Bridge = {
@@ -64,9 +65,9 @@ function WindowControl({ item, paused }: { item: Item; paused: boolean }) {
 }
 
 function Keys({ state }: { state: State }) {
-  const wheel = state.wheel !== "Off"
-  const mods = wheel ? state.wheel : state.keys
-  if (state.settings) return <span>Window Dimmer 0.1.0</span>
+  const wheel = state.wheel !== "Off" && state.wheelReady !== false
+  const mods = wheel ? state.wheel : state.keysReady === false ? "Off" : state.keys
+  if (state.settings) return <span>Window Dimmer 0.1.1</span>
   if (state.paused) return <span>Dimming paused</span>
   if (mods === "Off") return <span>{state.count} dimmed</span>
   return <Tip text={wheel ? "Hold both keys and scroll over a window. Middle-click to reset." : "Adjust the active window. Press Home with the same keys to reset."}>
@@ -146,7 +147,7 @@ function Panel({ state }: { state: State }) {
       </section>
       <footer className="flex h-[54px] shrink-0 items-center gap-1.5 border-t pl-5 pr-3.5 text-xs text-muted-foreground">
         <div className="flex-1"><Keys state={state}/></div>
-        <Button variant="ghost" size="sm" disabled={!state.count} className="text-[13px]" onClick={() => send("reset")}>
+        <Button variant="ghost" size="sm" disabled={!state.count && !state.paused} className="text-[13px]" onClick={() => send("reset")}>
           <RotateCcw className="size-3.5"/> Reset all</Button>
         <Separator orientation="vertical" className="data-[orientation=vertical]:h-4"/>
         <Tool label="Quit Window Dimmer" action="quit"><Power/></Tool>

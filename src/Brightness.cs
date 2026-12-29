@@ -32,9 +32,8 @@ internal sealed class Brightness : IDisposable
 
     public void Set(Target target, int value)
     {
-        if (!target.Alive) return;
+        if (!target.Alive) { Remove(target); return; }
         int level = Math.Clamp(value, 10, 100);
-        if (level == Level(target)) return;
         if (level == 100)
         {
             Remove(target);
@@ -47,6 +46,12 @@ internal sealed class Brightness : IDisposable
                 _shades.Add(target, shade = new Shade());
                 if (Count == 1) StartTracking();
             }
+            else if (!shade.Alive)
+            {
+                shade.Dispose();
+                _shades[target] = shade = new Shade();
+            }
+            else if (shade.Level == level) return;
             shade.Set(level);
             shade.Follow(target.Hwnd, Paused);
         }
@@ -98,16 +103,17 @@ internal sealed class Brightness : IDisposable
         _dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
             _pending = false;
-            Refresh();
+            Refresh(checkClip: false);
         });
     }
 
-    internal void Refresh()
+    internal void Refresh(bool checkClip = true)
     {
         foreach (var pair in _shades.ToArray())
         {
             if (!pair.Key.Alive) Remove(pair.Key);
-            else pair.Value.Follow(pair.Key.Hwnd, Paused);
+            else if (!pair.Value.Alive) Set(pair.Key, pair.Value.Level);
+            else pair.Value.Follow(pair.Key.Hwnd, Paused, checkClip);
         }
     }
 

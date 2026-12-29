@@ -96,6 +96,7 @@ internal static class Native
     [DllImport("gdi32.dll")] public static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
     [DllImport("gdi32.dll")] public static extern nint CreateRectRgn(int left, int top, int right, int bottom);
     [DllImport("gdi32.dll")] public static extern int OffsetRgn(nint region, int dx, int dy);
+    [DllImport("gdi32.dll")] public static extern bool EqualRgn(nint first, nint second);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(nint obj);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out Rect value, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);

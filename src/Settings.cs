@@ -38,27 +38,58 @@ internal sealed class Settings
 
     internal static Settings Load(string? path = null)
     {
+        var settings = new Settings();
         try
         {
-            var result = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path ?? FileName));
-            if (result != null && Enum.IsDefined(result.Theme) && Array.IndexOf(Choices, result.Wheel) >= 0 &&
-                Array.IndexOf(Choices, result.Keys) >= 0) return result;
+            using var file = File.OpenRead(path ?? FileName);
+            if (file.Length > 64 * 1024) return settings;
+            using var doc = JsonDocument.Parse(file);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return settings;
+            // A corrupt field must not silently re-enable an unrelated shortcut.
+            if (root.TryGetProperty(nameof(Theme), out var theme) && theme.ValueKind == JsonValueKind.Number
+                && theme.TryGetInt32(out var id) && Enum.IsDefined((Appearance)id))
+                settings.Theme = (Appearance)id;
+            if (root.TryGetProperty(nameof(ShowLevel), out var show) &&
+                show.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                settings.ShowLevel = show.GetBoolean();
+            Mods ReadMods(string key, Mods fallback) =>
+                root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
+                value.TryGetUInt32(out var flags) && Array.IndexOf(Choices, (Mods)flags) >= 0 ? (Mods)flags : fallback;
+            settings.Wheel = ReadMods(nameof(Wheel), settings.Wheel);
+            settings.Keys = ReadMods(nameof(Keys), settings.Keys);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        return new();
+        catch (Exception e) when (FileError(e) || e is JsonException) { }
+        return settings;
     }
+
+    private static bool FileError(Exception e) => e is IOException or UnauthorizedAccessException or
+        System.Security.SecurityException or ArgumentException or NotSupportedException;
 
     internal bool Save(string? path = null)
     {
-        path ??= FileName;
+        string? pending = null;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this));
-            File.Move(path + ".tmp", path, true);
+            path = Path.GetFullPath(path ?? FileName);
+            var directory = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(directory);
+            var temp = Path.Combine(directory, Path.GetRandomFileName());
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                pending = temp;
+                JsonSerializer.Serialize(file, this);
+            }
+            File.Move(pending, path, true);
+            pending = null;
             return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception e) when (FileError(e)) { return false; }
+        finally
+        {
+            if (pending != null)
+                try { File.Delete(pending); } catch (Exception e) when (FileError(e)) { }
+        }
     }
 
     internal static bool AtLogin() => File.Exists(StartupLink);
@@ -86,8 +117,8 @@ internal sealed class Settings
             link.Save();
             return File.Exists(linkPath);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or COMException or
-            System.Security.SecurityException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        catch (Exception e) when (FileError(e) || e is COMException or
+            Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
         { return false; }
         finally
         {

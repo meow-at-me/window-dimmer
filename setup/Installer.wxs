@@ -1,7 +1,9 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Window Dimmer" Manufacturer="meow-at-me" Version="0.1.0"
+  <Package Name="Window Dimmer" Manufacturer="meow-at-me" Version="0.1.1"
            UpgradeCode="64EE79B4-C4D9-4712-8FDB-0DE3F82C5722" Scope="perUser" Language="1033">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Window Dimmer is already installed." />
+    <!-- Keep the existing component registered during upgrades. Its uninstall
+         cleanup must not delete the user's optional sign-in shortcut. -->
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Window Dimmer is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
     <Icon Id="AppIcon" SourceFile="..\src\Dimmer.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />

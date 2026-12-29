@@ -17,7 +17,9 @@ internal sealed class Shade : IDisposable
     private Rect _last;
     private bool _square;
     private uint _dpi;
+    private readonly Target _identity;
     public nint Handle { get; private set; }
+    public bool Alive => Handle != 0 && _identity.Alive;
     public int Level { get; private set; } = 100;
 
     private static nint WndProc(nint hwnd, uint message, nint w, nint l) => message switch
@@ -43,6 +45,7 @@ internal sealed class Shade : IDisposable
         Handle = CreateWindowEx(ExToolWindow | ExNoActivate | layered | transparent,
             ClassName, "", popup, 0, 0, 1, 1, 0, 0, Module, 0);
         if (Handle == 0) throw new Win32Exception();
+        _identity = new Target(Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(Handle, out _));
         int disableTransitions = 1;
         DwmSetWindowAttribute(Handle, 3, ref disableTransitions, sizeof(int));
     }
@@ -60,7 +63,7 @@ internal sealed class Shade : IDisposable
         if (IsWindowVisible(Handle)) ShowWindow(Handle, 0);
     }
 
-    public void Follow(nint target, bool paused)
+    public void Follow(nint target, bool paused, bool checkClip = true)
     {
         if (paused || !IsWindowVisible(target) || IsIconic(target) || Cloaked(target))
         {
@@ -92,6 +95,8 @@ internal sealed class Shade : IDisposable
         bool square = IsZoomed(target) || frame == Monitor(MonitorFromWindow(target, 2)).Bounds;
         bool visible = IsWindowVisible(Handle);
         bool resize = _last.Width != frame.Width || _last.Height != frame.Height;
+        if (checkClip || resize || !visible || square != _square || dpi != _dpi)
+            Clip(target, frame, square, dpi);
         if (visible && previous == Handle && frame == _last && square == _square && dpi == _dpi) return;
 
         uint flags = Passive;
@@ -99,9 +104,6 @@ internal sealed class Shade : IDisposable
         else if (previous == 0 || !isTop && (ExStyle(previous) & ExTopmost) != 0)
             previous = isTop ? Topmost : Top;
         if (!visible) flags |= Show;
-        if (resize || !visible || square != _square || dpi != _dpi)
-            Clip(target, frame, square, dpi);
-
         if (!SetWindowPos(Handle, previous, frame.Left, frame.Top, frame.Width, frame.Height, flags))
         {
             Hide();
@@ -115,7 +117,9 @@ internal sealed class Shade : IDisposable
     private void Clip(nint target, Rect rect, bool square, uint dpi)
     {
         nint region = CreateRectRgn(0, 0, 0, 0);
-        if (region != 0 && GetWindowRgn(target, region) > 1 && GetWindowRect(target, out var raw))
+        // NULLREGION (1) represents an explicitly empty window. Only ERROR (0)
+        // means there is no custom region and regular frame clipping should apply.
+        if (region != 0 && GetWindowRgn(target, region) != 0 && GetWindowRect(target, out var raw))
         {
             OffsetRgn(region, raw.Left - rect.Left, raw.Top - rect.Top);
         }
@@ -133,13 +137,27 @@ internal sealed class Shade : IDisposable
                 }
             }
         }
+        // Shape can change without a resize. Avoid invalidating the layer each
+        // heartbeat when the desired and current shapes already match.
+        nint current = CreateRectRgn(0, 0, 0, 0);
+        if (current != 0)
+        {
+            bool has = GetWindowRgn(Handle, current) != 0;
+            bool same = region == 0 ? !has : has && EqualRgn(region, current);
+            DeleteObject(current);
+            if (same)
+            {
+                if (region != 0) DeleteObject(region);
+                return;
+            }
+        }
         // USER32 takes ownership only on success.
         if (SetWindowRgn(Handle, region, true) == 0 && region != 0) DeleteObject(region);
     }
 
     public void Dispose()
     {
-        if (Handle != 0) DestroyWindow(Handle);
+        if (Alive) DestroyWindow(Handle);
         Handle = 0;
     }
 }

@@ -8,7 +8,8 @@ namespace WindowDimmer;
 
 internal readonly record struct Target(nint Hwnd, uint Pid, uint ThreadId)
 {
-    public bool Alive => Hwnd != 0 && GetWindowThreadProcessId(Hwnd, out uint pid) == ThreadId && pid == Pid;
+    public bool Alive => Hwnd != 0 && Pid != 0 && ThreadId != 0 &&
+        GetWindowThreadProcessId(Hwnd, out uint pid) == ThreadId && pid == Pid;
 }
 
 internal sealed record WindowItem(Target Target, string Title, string App, string? IconPath);
@@ -75,6 +76,7 @@ internal static class WindowCatalog
             name = process.ToLowerInvariant() switch
             {
                 "chrome" => "Chrome", "msedge" => "Microsoft Edge", "kakaotalk" => "KakaoTalk",
+                "powerpnt" => "PowerPoint", "winword" => "Word", "excel" => "Excel",
                 "explorer" => "File Explorer", "notepad" => "Notepad", "code" => "Visual Studio Code",
                 "applicationframehost" => "Windows", "firefox" => "Firefox", _ => process
             };
