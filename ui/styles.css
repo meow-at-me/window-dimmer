@@ -55,8 +55,11 @@
   }
 }
 [data-slot="slider"] { height: 24px; cursor: pointer; }
-[data-slot="slider-track"] { background: color-mix(in srgb, var(--primary) 14%, transparent); }
-[data-slot="slider-thumb"] { background: var(--background); }
+[data-slot="slider-track"][data-orientation="horizontal"] {
+  height: 4px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+[data-slot="slider-thumb"] { width: 14px; height: 14px; background: var(--background); }
 [data-slot="slider"] [data-slot="slider-range"] { transition: background 120ms; }
 [data-slot="slider"][data-disabled] { cursor: default; }
 [data-slot="slider"][data-disabled] [role=slider] { cursor: default; }

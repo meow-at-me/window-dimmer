@@ -155,6 +155,10 @@ internal static partial class Program
         Theme("System");
         Click("[aria-label=\"Show brightness indicator\"]");
         Check(!Settings.Load(preferences).ShowLevel, "indicator switch");
+        bool didQuit = false;
+        panel.ExitRequested += () => didQuit = true;
+        Click("[aria-label=\"Quit Window Dimmer\"]");
+        Check(didQuit && panel.IsVisible, "quit reaches the native host before the panel closes");
         panel.Close();
     }
 

@@ -53,7 +53,16 @@ internal sealed class DimmerPanel : Window
         _brightness.Error += Warn;
         _refresh.Tick += (_, _) => { if (!_settingsOpen) Reload(); };
         _idle.Tick += (_, _) => ReleaseBrowser();
-        Deactivated += (_, _) => { if (IsVisible) Hide(); };
+        Deactivated += (_, _) =>
+        {
+            // Moving focus into the embedded browser can deactivate the WPF window.
+            // Only an actual click outside the panel should dismiss it.
+            if (!IsVisible || (Native.GetAsyncKeyState(1) >= 0 && Native.GetAsyncKeyState(2) >= 0)) return;
+            var handle = new WindowInteropHelper(this).Handle;
+            if (!Native.GetCursorPos(out var pointer) || !Native.GetWindowRect(handle, out var frame)) return;
+            if (pointer.X < frame.Left || pointer.X >= frame.Right ||
+                pointer.Y < frame.Top || pointer.Y >= frame.Bottom) Hide();
+        };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible)

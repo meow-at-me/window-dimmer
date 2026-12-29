@@ -45,6 +45,8 @@ def test_panel():
         expect(sliders).to_have_count(4)
         expect(sliders.first).to_have_attribute("aria-valuenow", "60")
         track = page.locator('[data-slot="slider-track"]').first.bounding_box()
+        assert track["height"] == 4 and sliders.first.bounding_box()["width"] == 14
+        assert page.locator('[data-slot="slider"]').first.bounding_box()["height"] == 24
         page.mouse.click(track["x"] + track["width"] * .5, track["y"] + 2)
         expect(sliders.first).to_have_attribute("aria-valuenow", "55")
         expect(sliders.nth(1)).to_have_attribute("aria-valuenow", "100")
