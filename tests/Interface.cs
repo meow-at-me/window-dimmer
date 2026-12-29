@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Web.WebView2.Core;
+using System.Threading.Tasks;
+using Forms = System.Windows.Forms;
+using static WindowDimmer.Native;
+
+namespace WindowDimmer.Tests;
+
+internal static partial class Program
+{
+    private static void CheckSettingsAndWheel()
+    {
+        var a = new Target(1, 1, 1);
+        var b = new Target(2, 1, 1);
+        var wheel = new WheelSteps();
+        Check(wheel.Take(a, 60) == 0 && wheel.Take(a, 60) == 1 && wheel.Take(a, -240) == -2, "high-resolution wheel");
+        Check(wheel.Take(a, 60) == 0 && wheel.Take(b, 60) == 0 && wheel.Take(b, -60) == 0, "wheel remainder isolated");
+        string path = Path.GetTempFileName();
+        try
+        {
+            var prefs = new Settings { Theme = Appearance.Dark, Wheel = Mods.CtrlShift, Keys = Mods.None, ShowLevel = false };
+            Check(prefs.Save(path) && Settings.Load(path) is { Theme: Appearance.Dark, Wheel: Mods.CtrlShift, Keys: Mods.None, ShowLevel: false }, "settings round trip");
+            File.WriteAllText(path, @"{""Wheel"":1}");
+            Check(Settings.Load(path).Wheel == Mods.AltShift, "unsafe single modifier rejected");
+            File.WriteAllText(path, "broken");
+            Check(Settings.Load(path).ShowLevel, "invalid file fallback");
+        }
+        finally { File.Delete(path); }
+        string link = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".lnk");
+        try
+        {
+            Check(Settings.SetAtLogin(true, link) && File.Exists(link), "startup shortcut in temporary folder");
+            Check(Settings.SetAtLogin(false, link) && !File.Exists(link), "remove temporary shortcut");
+        }
+        finally { File.Delete(link); }
+    }
+
+    private static void Input()
+    {
+        using var input = new Shortcuts((_, _) => { });
+        var prefs = new Settings();
+        input.Configure(prefs, false);
+        Check(input.MouseReady && input.KeyboardReady, "mouse and keyboard shortcuts register");
+        using var other = new Shortcuts((_, _) => { });
+        other.Configure(new Settings { Wheel = Mods.None }, false);
+        Check(!other.KeyboardReady, "registration conflict detected");
+        input.Configure(prefs, true);
+        other.Configure(new Settings { Wheel = Mods.None }, false);
+        Check(other.KeyboardReady, "pause releases hotkeys");
+    }
+
+    private static void Preview()
+    {
+        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        using var brightness = new Brightness();
+        using var a = new Forms.Form();
+        using var b = new Forms.Form();
+        using var c = new Forms.Form();
+        using var d = new Forms.Form();
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string x86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string? Installed(string path) => File.Exists(path) ? path : null;
+        var chrome = Installed(Path.Combine(programFiles, @"Google\Chrome\Application\chrome.exe"));
+        var edge = Installed(Path.Combine(x86, @"Microsoft\Edge\Application\msedge.exe"));
+        var kakao = Installed(Path.Combine(x86, @"Kakao\KakaoTalk\KakaoTalk.exe"));
+        WindowItem SampleItem(Forms.Form window, string app, string title, string? icon, int level)
+        {
+            var target = new Target(window.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(window.Handle, out _));
+            brightness.Set(target, level);
+            return new WindowItem(target, title, app, icon);
+        }
+        // Fixed examples, independent of the user's actual desktop and window titles.
+        var samples = new List<WindowItem>
+        {
+            SampleItem(a, "Chrome", "Research notes.pdf", chrome, 60),
+            SampleItem(b, "Chrome", "YouTube Music", chrome, 100),
+            SampleItem(c, "KakaoTalk", "Design team", kakao, 40),
+            SampleItem(d, "Microsoft Edge", "Reading list", edge, 80)
+        };
+        Directory.CreateDirectory("artifacts");
+        string preferences = Path.GetFullPath(Path.Combine("artifacts", "preview-settings.json"));
+        var panel = new DimmerPanel(brightness, new Settings { Theme = Appearance.Light }, () => samples, preferences)
+        {
+            ShowActivated = false, Topmost = false, Left = -6000, Top = -6000
+        };
+        panel.Reload();
+        panel.Show();
+        panel.LoadBrowser();
+        void Until(Func<bool> done)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(25);
+            while (!done() && DateTime.UtcNow < deadline) Pump(30);
+            if (!done()) throw new TimeoutException("WebView2 did not respond: " + (panel.Content as TextBlock)?.Text);
+        }
+        Until(() => panel.Web != null);
+        var web = panel.Web!;
+        string Eval(string js)
+        {
+            Task<string> task = web.ExecuteScriptAsync(js);
+            Until(() => task.IsCompleted);
+            return task.GetAwaiter().GetResult();
+        }
+        Until(() => panel.Ready);
+        Pump(450);
+        Check(Eval("document.querySelectorAll('[role=slider]').length") == "4", "real React sliders rendered in WebView2");
+        BitmapSource Save(string name)
+        {
+            Pump(320);
+            using var stream = new MemoryStream();
+            var task = web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            Until(() => task.IsCompleted);
+            task.GetAwaiter().GetResult();
+            File.WriteAllBytes(Path.Combine("artifacts", name + ".png"), stream.ToArray());
+            stream.Position = 0;
+            return BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        }
+        void Click(string selector)
+        {
+            Check(Eval("(() => {const el=document.querySelector('" + selector + "');if(!el)return false; el.click(); return true;})()") == "true",
+                "button " + selector);
+            Pump(180);
+        }
+        void Theme(string theme)
+        {
+            Eval("[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === '" + theme +
+                "').dispatchEvent(new MouseEvent('mousedown', {button:0,bubbles:true}))");
+            Pump(160);
+            Check(Settings.Load(preferences).Theme.ToString() == theme, theme + " preference persists");
+        }
+
+        var light = Save("light");
+        Click("[aria-label=\"Settings\"]");
+        Save("settings");
+        Theme("Dark");
+        Click("[aria-label=\"Back\"]");
+        var dark = Save("dark");
+        Comparison(light, dark);
+        Eval("document.querySelector('[role=slider]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
+        Pump(200);
+        Check(brightness.Level(samples[0].Target) == 55 && brightness.Level(samples[1].Target) == 100, "slider controls the correct window");
+        Click("[aria-label=\"Pause dimming\"]");
+        Check(brightness.Paused && Eval("document.querySelectorAll('[data-slot=slider][data-disabled]').length") == "4",
+            "pause disables sliders");
+        Click("footer button");
+        Check(brightness.Count == 0 && !brightness.Paused, "reset all");
+        Click("[aria-label=\"Settings\"]");
+        Theme("Light");
+        Theme("System");
+        Click("[aria-label=\"Show brightness indicator\"]");
+        Check(!Settings.Load(preferences).ShowLevel, "indicator switch");
+        panel.Close();
+    }
+
+    private static void Comparison(BitmapSource light, BitmapSource dark)
+    {
+        var page = new Grid
+        {
+            Width = 924, Height = 496,
+            Background = new LinearGradientBrush(Color.FromRgb(244, 244, 245), Color.FromRgb(229, 229, 231), 20)
+        };
+        void Add(BitmapSource source, HorizontalAlignment alignment) => page.Children.Add(new Border
+        {
+            Background = new ImageBrush(source), Margin = new Thickness(38, 0, 38, 0), HorizontalAlignment = alignment,
+            Width = 410, Height = 432, CornerRadius = new CornerRadius(14),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 22, ShadowDepth = 6, Direction = 270, Opacity = 0.14, Color = Color.FromRgb(26, 26, 26)
+            }
+        });
+        Add(light, HorizontalAlignment.Left);
+        Add(dark, HorizontalAlignment.Right);
+        page.Measure(new Size(page.Width, page.Height));
+        page.Arrange(new System.Windows.Rect(0, 0, page.Width, page.Height));
+        page.UpdateLayout();
+        var view = new RenderTargetBitmap(1848, 992, 192, 192, PixelFormats.Pbgra32);
+        view.Render(page);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(view));
+        using var file = File.Create(Path.Combine("artifacts", "preview.png"));
+        png.Save(file);
+    }
+
+}

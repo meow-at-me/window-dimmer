@@ -1,0 +1,9 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- ICE91 concerns per-machine installs. This package is exclusively per-user. -->
+    <SuppressIces>ICE91</SuppressIces>
+    <DefineConstants>Payload=$(MSBuildThisFileDirectory)..\artifacts\portable</DefineConstants>
+    <OutputName>WindowDimmer-Setup-x64</OutputName>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,29 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Window Dimmer" Manufacturer="meow-at-me" Version="0.1.0"
+           UpgradeCode="64EE79B4-C4D9-4712-8FDB-0DE3F82C5722" Scope="perUser" Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Window Dimmer is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
+    <Icon Id="AppIcon" SourceFile="..\src\Dimmer.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/meow-at-me/window-dimmer" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLFOLDER" Name="WindowDimmer">
+          <Component Id="Program" Guid="38E92DC3-3028-4205-9A73-CCE83856D4AB">
+            <File Id="App" Source="$(var.Payload)\WindowDimmer.exe" />
+            <Shortcut Id="Launch" Directory="ProgramMenuFolder" Name="Window Dimmer"
+                      Target="[#App]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+            <RegistryValue Root="HKCU" Key="Software\WindowDimmer" Name="InstallPath"
+                           Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <RemoveFile Id="RemoveStartup" Directory="StartupFolder" Name="Window Dimmer.lnk" On="uninstall" />
+            <RemoveFolder Id="RemoveApp" On="uninstall" />
+          </Component>
+        </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="StartupFolder" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Complete">
+      <ComponentRef Id="Program" />
+    </Feature>
+  </Package>
+</Wix>

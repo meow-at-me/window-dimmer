@@ -1,0 +1,62 @@
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+@source "./main.tsx";
+@source "./components";
+@custom-variant dark (&:is(.dark *));
+@font-face { font-family: Geist; src: url("geist.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Geist Mono"; src: url("geist-mono.woff2") format("woff2"); font-weight: 100 900; }
+@theme inline {
+  --font-sans: Geist, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--background);
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--muted);
+  --color-accent-foreground: var(--foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-destructive: #dc2626;
+  --color-ring: var(--ring);
+}
+:root {
+  --background: #fff;
+  --foreground: #0a0a0a;
+  --primary: #171717;
+  --muted: #f3f3f3;
+  --muted-foreground: #656565;
+  --border: #e5e5e5;
+  --input: #dedede;
+  --ring: #a1a1a1;
+  color-scheme: light;
+}
+.dark {
+  --background: #0d0d0d;
+  --foreground: #fafafa;
+  --primary: #ededed;
+  --muted: #292929;
+  --muted-foreground: #a1a1a1;
+  --border: #2b2b2b;
+  --input: #434343;
+  --ring: #737373;
+  color-scheme: dark;
+}
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground font-sans select-none overflow-hidden antialiased; }
+  button:enabled, [role=slider] { cursor: pointer; }
+  * { scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+}
+[data-slot="slider"] { height: 24px; cursor: pointer; }
+[data-slot="slider-track"] { background: color-mix(in srgb, var(--primary) 14%, transparent); }
+[data-slot="slider-thumb"] { background: var(--background); }
+[data-slot="slider"] [data-slot="slider-range"] { transition: background 120ms; }
+[data-slot="slider"][data-disabled] { cursor: default; }
+[data-slot="slider"][data-disabled] [role=slider] { cursor: default; }

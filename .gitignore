@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+.vs/
+.vscode/
+.idea/
+artifacts/
+node_modules/
+ui/dist/
+*.user
+*.suo
+*.log
+*.tmp
+*.pdb
