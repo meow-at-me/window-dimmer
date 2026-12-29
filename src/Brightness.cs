@@ -17,6 +17,8 @@ internal sealed class Brightness : IDisposable
     private readonly EventProc _callback;
     private readonly List<nint> _hooks = new();
     private bool _pending;
+    private bool _keepReady;
+    private Shade? _ready;
     public bool Paused { get; private set; }
     public int Count => _shades.Count;
     public event Action? Changed;
@@ -34,6 +36,42 @@ internal sealed class Brightness : IDisposable
     public int Level(Target target) => _shades.TryGetValue(target, out var shade) ? shade.Level : 100;
     internal nint Overlay(Target target) => _shades.TryGetValue(target, out var shade) ? shade.Handle : 0;
 
+    // Creating the native color control can take several hundred milliseconds.
+    // Prepare one hidden, untargeted instance when the UI thread becomes idle.
+    internal void Prepare()
+    {
+        if (_keepReady) return;
+        _keepReady = true;
+        Shade? candidate = null;
+        try
+        {
+            candidate = new Shade();
+            candidate.Set(105);
+            if (_exclude(candidate.Handle)) _ready = candidate;
+        }
+        catch (Exception error) when (error is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
+        { /* A later adjustment can retry and report the failure in the panel. */ }
+        finally { if (_ready == null) candidate?.Dispose(); }
+    }
+
+    private Shade Acquire(int level)
+    {
+        if (level > 100 && _ready is { } ready)
+        {
+            _ready = null;
+            if (ready.Alive) return ready;
+            ready.Dispose();
+        }
+        return new Shade();
+    }
+
+    private void Release(Shade shade)
+    {
+        if (_keepReady && _ready == null && shade.Level > 100 && shade.Alive && shade.Park())
+            _ready = shade;
+        else shade.Dispose();
+    }
+
     public void Set(Target target, int value)
     {
         if (!target.Alive) { Remove(target); return; }
@@ -47,13 +85,13 @@ internal sealed class Brightness : IDisposable
         {
             if (!_shades.TryGetValue(target, out var shade))
             {
-                _shades.Add(target, shade = new Shade());
+                _shades.Add(target, shade = Acquire(level));
                 if (Count == 1) StartTracking();
             }
-            else if (!shade.Alive)
+            else if (!shade.Alive || (_keepReady && (shade.Level > 100) != (level > 100)))
             {
-                shade.Dispose();
-                _shades[target] = shade = new Shade();
+                Release(shade);
+                _shades[target] = shade = Acquire(level);
             }
             if (shade.Level != level) shade.Set(level);
             if (!CheckExclusion(target, shade)) return;
@@ -61,7 +99,7 @@ internal sealed class Brightness : IDisposable
         }
         catch (Exception error) when (error is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
-            Remove(target);
+            Remove(target, reuse: false);
             Warn(level > 100 ? "Windows could not brighten this window. It stays at 100%." :
                 "Could not dim this window. Try reopening it.");
             return;
@@ -81,7 +119,7 @@ internal sealed class Brightness : IDisposable
         // Never show a new layer before Windows has confirmed its exclusion.
         // Recheck on the repair timer and before restoring a hidden layer.
         if (_exclude(shade.Handle)) return true;
-        Remove(target);
+        Remove(target, reuse: false);
         Warn("Windows could not exclude the dimming layer from capture. This window stays at 100%.");
         return false;
     }
@@ -142,17 +180,18 @@ internal sealed class Brightness : IDisposable
                 try { pair.Value.Follow(pair.Key.Hwnd, Paused, checkClip); }
                 catch (Win32Exception)
                 {
-                    Remove(pair.Key);
+                    Remove(pair.Key, reuse: false);
                     Warn("Windows could not refresh the brightness effect. This window is back at 100%.");
                 }
             }
         }
     }
 
-    private void Remove(Target target)
+    private void Remove(Target target, bool reuse = true)
     {
         if (!_shades.Remove(target, out var shade)) return;
-        shade.Dispose();
+        if (reuse) Release(shade);
+        else shade.Dispose();
         if (Count == 0) StopTracking();
         Changed?.Invoke();
     }
@@ -167,12 +206,18 @@ internal sealed class Brightness : IDisposable
     public void Reset()
     {
         StopTracking();
-        foreach (var shade in _shades.Values) shade.Dispose();
+        foreach (var shade in _shades.Values) Release(shade);
         _shades.Clear();
         Paused = false;
         if (Warning.Length != 0) Warn("");
         Changed?.Invoke();
     }
 
-    public void Dispose() => Reset();
+    public void Dispose()
+    {
+        _keepReady = false;
+        _ready?.Dispose();
+        _ready = null;
+        Reset();
+    }
 }

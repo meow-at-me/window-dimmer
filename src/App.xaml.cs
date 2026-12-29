@@ -54,6 +54,13 @@ public partial class App : Application
         _wait = ThreadPool.RegisterWaitForSingleObject(_activate, (_, _) =>
             Dispatcher.BeginInvoke(() => { if (!_exiting) _panel.Open(); }), null, Timeout.Infinite, false);
         if (!background) _panel.Open();
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
+        {
+            if (_exiting) return;
+            if (_settings.ShowLevel && (_settings.Keys != Mods.None || _settings.Wheel != Mods.None))
+                (_popup ??= new()).Prepare(_settings.Theme);
+            _brightness.Prepare();
+        });
     }
 
     private void CreateTray()

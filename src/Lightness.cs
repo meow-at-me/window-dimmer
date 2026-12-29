@@ -16,7 +16,7 @@ internal sealed class Lightness : IDisposable
     [DllImport("Magnification.dll")] private static extern bool MagSetColorEffect(nint window, [In] float[] matrix);
     [DllImport("user32.dll")] private static extern bool InvalidateRect(nint window, nint rect, bool erase);
 
-    private static int _users;
+    private static bool _initialized;
     private readonly nint _host;
     private readonly nint _control;
     private readonly DispatcherTimer _redraw = new(DispatcherPriority.Background)
@@ -24,11 +24,30 @@ internal sealed class Lightness : IDisposable
     private Rect _frame;
     private bool _disposed;
 
+    // The magnification runtime belongs to the UI thread. Keep it initialized
+    // between adjustments. Each control still dies as soon as its layer goes away.
+    internal static bool Prepare()
+    {
+        if (_initialized) return true;
+        try
+        {
+            if (!MagInitialize()) return false;
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
+        { return false; }
+        _initialized = true;
+        Dispatcher.CurrentDispatcher.ShutdownStarted += (_, _) =>
+        {
+            MagUninitialize();
+            _initialized = false;
+        };
+        return true;
+    }
+
     public Lightness(nint host)
     {
         _host = host;
-        if (_users == 0 && !MagInitialize()) throw new Win32Exception();
-        _users++;
+        if (!Prepare()) throw new Win32Exception();
         try
         {
             _control = CreateWindowEx(0, "Magnifier", "", 0x50000000,
@@ -67,12 +86,19 @@ internal sealed class Lightness : IDisposable
 
     public void Stop() => _redraw.Stop();
 
+    internal bool ClearSource()
+    {
+        Stop();
+        _frame = default;
+        return SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate) &&
+            MagSetWindowSource(_control, new Rect(-32000, -32000, -31999, -31999));
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         Stop();
         if (_control != 0 && GetAncestor(_control, 1) == _host) DestroyWindow(_control);
-        if (--_users == 0) MagUninitialize();
     }
 }

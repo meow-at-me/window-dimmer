@@ -16,6 +16,7 @@ internal sealed class LevelPopup : Window
     private readonly TextBlock _sun;
     private readonly Border _track;
     private readonly HwndSource _source;
+    private bool? _dark;
 
     public LevelPopup()
     {
@@ -55,6 +56,31 @@ internal sealed class LevelPopup : Window
         _timer.Tick += (_, _) => Dismiss();
     }
 
+    private void StyleFor(Appearance theme)
+    {
+        bool dark = Palette.IsDark(theme);
+        if (_dark == dark) return;
+        _dark = dark;
+        Palette.Apply(this, dark ? Appearance.Dark : Appearance.Light);
+        var surface = ((SolidColorBrush)Resources["Canvas"]).Clone();
+        surface.Opacity = 0.90;
+        surface.Freeze();
+        Resources["Canvas"] = surface;
+    }
+
+    internal void Prepare(Appearance theme)
+    {
+        if (IsVisible) return;
+        StyleFor(theme);
+        Native.ExcludeOwnLayer(_handle);
+        _number.Text = "100%";
+        // Resolve fonts, templates and layout while still hidden.
+        var box = (Border)Content;
+        box.Measure(new Size(Width, Height));
+        box.Arrange(new Rect(0, 0, Width, Height));
+        box.UpdateLayout();
+    }
+
     private nint PassThrough(nint hwnd, int msg, nint w, nint l, ref bool handled)
     {
         if (msg == 0x84) { handled = true; return -1; }
@@ -64,7 +90,7 @@ internal sealed class LevelPopup : Window
     public void Display(Target target, int level, Appearance theme = Appearance.System)
     {
         if (!Native.ExcludeOwnLayer(_handle)) { Dismiss(); return; }
-        if (!IsVisible) Palette.Apply(this, theme);
+        if (!IsVisible) StyleFor(theme);
         var frame = Native.Frame(target.Hwnd);
         var screen = Native.Monitor(Native.MonitorFromWindow(target.Hwnd, 2)).Bounds;
         var visible = frame.Intersect(screen);

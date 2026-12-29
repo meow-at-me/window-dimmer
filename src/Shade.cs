@@ -73,6 +73,14 @@ internal sealed class Shade : IDisposable
         if (IsWindowVisible(Handle)) ShowWindow(Handle, 0);
     }
 
+    internal bool Park()
+    {
+        Hide();
+        _last = default;
+        return !IsWindowVisible(Handle) && _lightness?.ClearSource() == true &&
+            SetWindowPos(Handle, NotTopmost, 0, 0, 1, 1, Passive);
+    }
+
     public void Follow(nint target, bool paused, bool checkClip = true)
     {
         if (paused || !IsWindowVisible(target) || IsIconic(target) || Cloaked(target))
