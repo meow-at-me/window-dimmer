@@ -165,6 +165,17 @@ internal static partial class Program
                 double P(double percentile) => a[(int)Math.Ceiling(a.Length * percentile) - 1];
                 Console.WriteLine($"{pair.Key,-29} n={a.Length,2} p50={P(.5),7:F2} p95={P(.95),7:F2} max={a[^1],7:F2} ms");
             }
+            // Keep sampling outside the timing loops. The target lives in a
+            // separate process, so the samples only include the controller.
+            using var process = Process.GetCurrentProcess();
+            foreach (int level in new[] { 100, 50, 125, 100 })
+            {
+                controller.Set(target, level);
+                Pump(360);
+                Check(controller.Level(target) == level, $"timing fixture at {level}%");
+                process.Refresh();
+                Console.WriteLine($"Harness private commit at {level}%: {process.PrivateMemorySize64 / 1048576d:F1} MiB");
+            }
         }
         finally
         {

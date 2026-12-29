@@ -73,13 +73,17 @@ internal sealed partial class BasicPanel : DockPanel
             foreach (var item in items)
             {
                 var row = _rows[item.Target];
-                row.Label.Inlines.Clear();
-                row.Label.Inlines.Add(new System.Windows.Documents.Run(item.App) { FontWeight = FontWeights.SemiBold, FontSize = 14 });
-                var title = new System.Windows.Documents.Run("   " + item.Title);
-                title.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                row.Label.Inlines.Add(title);
-                AutomationProperties.SetName(row.Slider, item.App + " " + item.Title);
-                AutomationProperties.SetName(row.Reset, $"Reset {item.App} {item.Title} to 100%");
+                if (!Equals(row.Label.Tag, item))
+                {
+                    row.Label.Tag = item;
+                    row.Label.Inlines.Clear();
+                    row.Label.Inlines.Add(new System.Windows.Documents.Run(item.App) { FontWeight = FontWeights.SemiBold, FontSize = 14 });
+                    var title = new System.Windows.Documents.Run("   " + item.Title);
+                    title.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                    row.Label.Inlines.Add(title);
+                    AutomationProperties.SetName(row.Slider, item.App + " " + item.Title);
+                    AutomationProperties.SetName(row.Reset, $"Reset {item.App} {item.Title} to 100%");
+                }
                 row.Slider.IsEnabled = row.Reset.IsEnabled = !_brightness.Paused;
                 row.Slider.Value = _brightness.Level(item.Target);
                 row.Reset.Content = $"{row.Slider.Value}%";

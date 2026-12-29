@@ -69,7 +69,7 @@ internal static partial class Program
         DimmerPanel Start(Func<Task<CoreWebView2Environment>> factory, int timeout = 12000)
         {
             var panel = new DimmerPanel(brightness, new Settings { Theme = Appearance.Dark }, () => samples,
-                environment: factory, loadTimeout: TimeSpan.FromMilliseconds(timeout))
+                environment: factory, loadTimeout: TimeSpan.FromMilliseconds(timeout), openAtStartup: true)
                 { ShowActivated = false, Topmost = false, Left = -6000, Top = -6000 };
             Palette.Apply(panel, Appearance.Dark);
             panel.Show();

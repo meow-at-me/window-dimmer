@@ -4,7 +4,7 @@
     <!-- Keep the existing component registered during upgrades. Its uninstall
          cleanup must not delete the user's optional sign-in shortcut. -->
     <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Window Dimmer is already installed." />
-    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
     <Icon Id="AppIcon" SourceFile="..\src\Dimmer.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/meow-at-me/window-dimmer" />

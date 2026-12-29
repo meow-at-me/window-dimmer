@@ -88,6 +88,9 @@ internal static partial class Program
     {
         try
         {
+            // The dotnet host doesn't load the test EXE's DPI manifest.
+            Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2);
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             if (args.Contains("--latency-target")) { LatencyTarget(); return 0; }
             if (args.Contains("--latency")) { Latency(!args.Contains("--cold")); return 0; }
             Check(Shade.Alpha(100) == 0 && Shade.Alpha(50) == 128 && Shade.Alpha(10) == 230, "opacity mapping");

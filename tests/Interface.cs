@@ -191,6 +191,9 @@ internal static partial class Program
         Send("{action:'level',id:2,value:130}");
         Check(brightness.Level(samples[1].Target) == 130 && brightness.Level(samples[0].Target) == 55,
             "adjusting above 100% leaves the first window unchanged");
+        Check(Eval("document.querySelectorAll('[role=slider]')[1].getAttribute('aria-valuenow')") == "\"130\"" &&
+            Eval("document.querySelectorAll('[role=slider]')[0].getAttribute('aria-valuenow')") == "\"55\"",
+            "compact level updates reach the correct two sliders");
         Click("[aria-label=\"Pause dimming\"]");
         Check(brightness.Paused && Eval("document.querySelectorAll('[data-slot=slider][data-disabled]').length") == "4",
             "pause disables sliders");

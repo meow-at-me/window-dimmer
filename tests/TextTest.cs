@@ -89,6 +89,7 @@ internal static partial class Program
             SetWindowRgn(handle, CreateRectRgn(0, 0, page.Width, page.Height), true);
             ShowWindow(handle, 4);
             SetWindowPos(handle, Topmost, x, y, page.Width, page.Height, NoActivate | Show);
+            InvalidateRect(handle, 0, false);
             Pump(400);
 
             // Save only frames verified against every RGB channel of our known

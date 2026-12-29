@@ -32,8 +32,10 @@ try {
     if ($DesktopTests) { $testArgs += @('--', '--desktop', '--input', '--preview', '--catalog') }
     Invoke-DimmerDotnet @testArgs
 
+    # File-backed runtime pages stay shareable. Compress the installer instead.
     Invoke-DimmerDotnet publish src -c Release -r win-x64 --self-contained true `
-        -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+        -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false `
+        -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false `
         -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None `
         -p:DebugSymbols=false -o artifacts\portable
 

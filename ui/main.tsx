@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from "react"
+import { memo, useEffect, useState, type ReactElement, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { ArrowLeft, AppWindow, Contrast, Monitor, Moon, Mouse, Pause, Play, Power,
   RotateCcw, Settings2, Sun, X } from "lucide-react"
@@ -17,9 +17,10 @@ type State = {
   wheelReady: boolean; keysReady: boolean
 }
 type Command = { action: string; id?: number; value?: number; option?: string }
+type Update = State | (Omit<State, "windows"> & { windows: null; levels: Record<number, number> })
 type Bridge = {
   postMessage(command: Command): void
-  addEventListener(type: "message", handler: (event: MessageEvent<State>) => void): void
+  addEventListener(type: "message", handler: (event: MessageEvent<Update>) => void): void
 }
 const bridge = (window as unknown as { chrome: { webview: Bridge } }).chrome.webview
 function send(action: string, args?: Omit<Command, "action">) {
@@ -39,7 +40,7 @@ function Tool({ label, action, children }: { label: string; action: string; chil
   </Tip>
 }
 
-function WindowControl({ item, paused }: { item: Item; paused: boolean }) {
+const WindowControl = memo(function WindowControl({ item, paused }: { item: Item; paused: boolean }) {
   const [drag, setDrag] = useState<number | null>(null)
   const level = drag ?? item.level
   const identity = item.app + " — " + item.title
@@ -63,7 +64,7 @@ function WindowControl({ item, paused }: { item: Item; paused: boolean }) {
       onValueCommit={() => setDrag(null)}
       onLostPointerCapture={() => setDrag(null)} onBlur={() => setDrag(null)} />
   </li>
-}
+})
 
 function Keys({ state }: { state: State }) {
   const wheel = state.wheel !== "Off" && state.wheelReady !== false
@@ -158,8 +159,14 @@ function Panel({ state }: { state: State }) {
 }
 
 const root = createRoot(document.getElementById("root")!)
+let rows: Item[] = []
 bridge.addEventListener("message", ({data}) => {
   document.documentElement.classList.toggle("dark", data.dark)
-  root.render(<Panel state={data}/>)
+  if (data.windows !== null) rows = data.windows
+  else rows = rows.map(row => {
+    const level = data.levels[row.id]
+    return level == null || row.level === level ? row : { ...row, level }
+  })
+  root.render(<Panel state={{ ...data, windows: rows }}/>)
 })
 send("ready")

@@ -23,6 +23,9 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // WPF paints only small, static surfaces. Avoid keeping a second GPU
+        // device for them. WebView2 and the native color effect render separately.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         base.OnStartup(e);
         bool background = e.Args.Contains("--background");
         _activate = new EventWaitHandle(false, EventResetMode.AutoReset,
@@ -36,7 +39,7 @@ public partial class App : Application
 
         _settings = Settings.Load();
         _brightness = new Brightness();
-        _panel = new DimmerPanel(_brightness, _settings);
+        _panel = new DimmerPanel(_brightness, _settings, openAtStartup: !background);
         MainWindow = _panel;
         _panel.SettingsChanged += Configure;
         _panel.ExitRequested += Quit;

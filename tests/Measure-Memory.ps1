@@ -1,0 +1,122 @@
+# Run from the repository root with Window Dimmer closed and another normal
+# window available. Only sample the process we launch and its WebViews.
+param(
+    [string] $File = '.\artifacts\release\WindowDimmer.exe',
+    [ValidateRange(4,120)][int] $Wait = 50,
+    [ValidateRange(1,20)][int] $Cycles = 1,
+    [switch] $Startup
+)
+
+$ErrorActionPreference='Stop'
+if (Get-Process -Name WindowDimmer -ErrorAction SilentlyContinue){throw 'Close the running app before measurement.'}
+$exe=(Resolve-Path -LiteralPath $File).Path
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$root=[System.Windows.Automation.AutomationElement]::RootElement
+function Get-DimmerMemory([string]$phase) {
+    $app.Refresh()
+    if($app.HasExited){ throw "App exited $($app.ExitCode)" }
+    $all = @(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name like 'WindowDimmer%' OR Name like 'msedgewebview2%'" -Property Name,IDProcess,CreatingProcessID,WorkingSetPrivate,PrivateBytes)
+    # Walk the parent links so unrelated Edge processes never enter the totals.
+    $tracked=@{ $app.Id = $true }
+    do{
+        $before=$tracked.Count
+        foreach($process in $all) {
+            if($tracked.ContainsKey([int]$process.CreatingProcessID)) { $tracked[[int]$process.IDProcess]=$true }
+        }
+    } while ($before -ne $tracked.Count)
+    $group=@($all | Where-Object { $tracked.ContainsKey([int]$_.IDProcess) })
+    $hostProcess=$group|Where-Object IDProcess -eq $app.Id
+    if (!$hostProcess) {throw 'Missing app process'}
+    $privateWS=($group|Measure-Object WorkingSetPrivate -Sum).Sum
+    $committed=($group|Measure-Object PrivateBytes -Sum).Sum
+    '{0,-20} {1,2} processes  {2,6:N1} MiB private WS ({3,6:N1} host)   {4,6:N1} MiB committed ({5,6:N1} host)' -f $phase,$group.Count,($privateWS/1MB),($hostProcess.WorkingSetPrivate/1MB),($committed/1MB),($hostProcess.PrivateBytes/1MB)
+}
+
+function Find-DimmerControl([string]$name) {
+    $query=if ($name -eq 'Slider') {
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Slider)
+    } else {
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+    }
+    $rootQuery=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$app.Id)
+    $deadline=[DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $deadline -and !$app.HasExited) {
+        $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,$rootQuery)
+        foreach ($win in $windows) {
+            if ($win.Current.Name -eq 'Window Dimmer' -and $win.Current.BoundingRectangle.Width -gt 100) {
+                foreach ($control in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,$query)) {
+                    if ($control.Current.IsEnabled -and !$control.Current.IsOffscreen -and
+                        $control.Current.BoundingRectangle.Width -gt 0) {return $control}
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 40
+    }
+    throw "Control missing: $name"
+}
+
+function Invoke-DimmerButton($button){
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Show-DimmerPanel {
+    $watch=[System.Diagnostics.Stopwatch]::StartNew()
+    $trigger=[System.Threading.EventWaitHandle]::OpenExisting('Local\WindowDimmer.Open.v1')
+    try { $null=$trigger.Set() } finally { $trigger.Dispose() }
+    $null=Find-DimmerControl 'Slider'
+    Write-Host "Reopen to visible enabled slider $($watch.ElapsedMilliseconds) ms"
+    return (Find-DimmerControl 'Hide to tray')
+}
+
+if ($Startup) {
+    # A normal launch, with an existing window to adjust. Do not touch its level.
+    for ($trial=1; $trial -le $Cycles; $trial++) {
+        $watch=[System.Diagnostics.Stopwatch]::StartNew()
+        $app=Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+        try {
+            $null=Find-DimmerControl 'Slider'
+            "Launch $trial to visible enabled slider $($watch.ElapsedMilliseconds) ms"
+            Invoke-DimmerButton (Find-DimmerControl 'Quit Window Dimmer')
+            if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {throw 'Quit failed'}
+        } finally {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            $app.Dispose()
+        }
+    }
+    return
+}
+
+$app=Start-Process -FilePath $exe -ArgumentList '--background' -PassThru -WindowStyle Hidden
+try {
+    $warm=[System.Diagnostics.Stopwatch]::StartNew()
+    $ready=$null
+    while (!$app.HasExited -and $warm.Elapsed.TotalSeconds -lt 60 -and $null -eq $ready) {
+        try { $ready=[System.Threading.EventWaitHandle]::OpenExisting('Local\WindowDimmer.Open.v1') }
+        catch [System.Threading.WaitHandleCannotBeOpenedException] {Start-Sleep -Milliseconds 150}
+    }
+    if ($null -eq $ready) { throw 'Failed to start' }
+    $ready.Dispose()
+    Start-Sleep -Seconds 6
+    Get-DimmerMemory 'Tray'
+    for ($i=1;$i -le $Cycles;$i++){
+        $hide=Show-DimmerPanel
+        Start-Sleep -Seconds 1
+        Get-DimmerMemory "Open $i"
+        Invoke-DimmerButton $hide
+        Start-Sleep -Seconds 3
+        Get-DimmerMemory "Hidden 3s"
+        Start-Sleep -Seconds ($Wait - 3)
+        Get-DimmerMemory "Hidden $($Wait)s"
+    }
+    $last=Show-DimmerPanel
+    Invoke-DimmerButton $last
+    Start-Sleep -Milliseconds 400
+    Write-Host 'Quick reopen'
+    $null=Show-DimmerPanel
+    Invoke-DimmerButton (Find-DimmerControl 'Quit Window Dimmer')
+    if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {throw 'Quit failed'}
+} finally {
+    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+    $app.Dispose()
+}

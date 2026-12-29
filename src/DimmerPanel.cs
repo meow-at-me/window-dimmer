@@ -25,11 +25,21 @@ internal sealed class DimmerPanel : Window
     private readonly Func<List<WindowItem>> _windows;
     private readonly string? _preferencesFile;
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
+    // Keep a quick hide/reopen cheap, then release the browser process tree.
     private readonly DispatcherTimer _idle = new() { Interval = TimeSpan.FromSeconds(45) };
     private readonly DispatcherTimer _loading = new();
     private readonly Func<Task<CoreWebView2Environment>> _environment;
+    private Task<CoreWebView2Environment>? _startupEnvironment;
     private readonly Dictionary<string, string?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Target, long> _rowIds = new();
+    // Reuse the one immutable page across WebView lifetimes. Re-reading it on
+    // every open would allocate several large strings, even for an empty list.
+    private static readonly Lazy<string> Page = new(() =>
+    {
+        using var stream = typeof(DimmerPanel).Assembly.GetManifestResourceStream("panel.html")!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    });
     private long _nextRowId;
     private List<WindowItem> _items = [];
     private WebView2? _browser;
@@ -46,7 +56,7 @@ internal sealed class DimmerPanel : Window
 
     public DimmerPanel(Brightness brightness, Settings settings, Func<List<WindowItem>>? windows = null,
         string? preferencesFile = null, Func<Task<CoreWebView2Environment>>? environment = null,
-        TimeSpan? loadTimeout = null)
+        TimeSpan? loadTimeout = null, bool openAtStartup = false)
     {
         _brightness = brightness;
         _settings = settings;
@@ -55,6 +65,14 @@ internal sealed class DimmerPanel : Window
         _environment = environment ?? (() => CoreWebView2Environment.CreateAsync(null,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "WindowDimmer", "WebView2")));
+        // On an interactive launch the browser can start while the tray and
+        // shortcuts are set up. A sign-in launch must not start any WebViews.
+        if (openAtStartup)
+        {
+            try { _startupEnvironment = _environment(); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            { _startupEnvironment = Task.FromException<CoreWebView2Environment>(e); }
+        }
         _loading.Interval = loadTimeout ?? TimeSpan.FromSeconds(12);
         _loading.Tick += (_, _) => { if (!_ready) UseBasicPanel(_attempt); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && _basic != null) Hide(); };
@@ -67,7 +85,7 @@ internal sealed class DimmerPanel : Window
         Height = 432;
         _brightness.Changed += ScheduleUpdate;
         _brightness.Error += Warn;
-        _refresh.Tick += (_, _) => { if (!_settingsOpen) Reload(); };
+        _refresh.Tick += (_, _) => { if (!_settingsOpen) Reload(ifChanged: true); };
         _idle.Tick += (_, _) => ReleaseBrowser();
         Deactivated += (_, _) =>
         {
@@ -84,6 +102,7 @@ internal sealed class DimmerPanel : Window
             if (IsVisible)
             {
                 _idle.Stop();
+                SetBrowserActivity();
                 _refresh.Start();
             }
             else
@@ -94,6 +113,8 @@ internal sealed class DimmerPanel : Window
                 _icons.Clear();
                 Push();
                 _idle.Start();
+                // Wait until WPF has hidden the child HWND before suspending it.
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, SetBrowserActivity);
             }
         };
         Closed += (_, _) =>
@@ -103,6 +124,24 @@ internal sealed class DimmerPanel : Window
             _refresh.Stop();
             ReleaseBrowser();
         };
+    }
+
+    private async void SetBrowserActivity()
+    {
+        if (!_ready) return;
+        try
+        {
+            if (Web is not { } browser) return;
+            browser.MemoryUsageTargetLevel = IsVisible
+                ? CoreWebView2MemoryUsageTargetLevel.Normal : CoreWebView2MemoryUsageTargetLevel.Low;
+            if (!IsVisible) await browser.TrySuspendAsync();
+            // WebView2 resumes automatically when the panel becomes visible.
+        }
+        catch (Exception e) when (e is COMException or InvalidOperationException or NotImplementedException or NotSupportedException)
+        {
+            // Older runtimes and a browser that exited while hiding can skip
+            // this hint. The idle timer still disposes the entire control.
+        }
     }
 
     public void Open()
@@ -156,7 +195,9 @@ internal sealed class DimmerPanel : Window
             };
             _browser = browser;
             Content = browser;
-            var environment = await _environment();
+            var creation = _startupEnvironment ?? _environment();
+            _startupEnvironment = null;
+            var environment = await creation;
             if (attempt != _attempt) return;
             await browser.EnsureCoreWebView2Async(environment);
             if (attempt != _attempt) return;
@@ -191,9 +232,7 @@ internal sealed class DimmerPanel : Window
                     CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
                     Dispatcher.BeginInvoke(() => UseBasicPanel(attempt));
             };
-            using var stream = typeof(DimmerPanel).Assembly.GetManifestResourceStream("panel.html")!;
-            using var reader = new StreamReader(stream);
-            core.NavigateToString(reader.ReadToEnd());
+            core.NavigateToString(Page.Value);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -222,6 +261,7 @@ internal sealed class DimmerPanel : Window
         _loading.Stop();
         _idle.Stop();
         _ready = false;
+        _startupEnvironment = null;
         var old = _browser;
         _browser = null;
         _basic = null;
@@ -249,12 +289,20 @@ internal sealed class DimmerPanel : Window
         Native.SetWindowPos(hwnd, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, Native.NoZOrder | Native.NoActivate);
     }
 
-    internal void Reload()
+    internal void Reload(bool ifChanged = false)
     {
         // Keep rows stable while open even when the foreground window changes.
         var current = _windows();
         var indices = _items.Select((w, i) => (w.Target, i)).ToDictionary(x => x.Target, x => x.i);
-        _items = current.OrderBy(w => indices.GetValueOrDefault(w.Target, int.MaxValue)).ToList();
+        var ordered = current.OrderBy(w => indices.GetValueOrDefault(w.Target, int.MaxValue)).ToList();
+        if (ifChanged && _items.SequenceEqual(ordered)) { Fit(); return; }
+        _items = ordered;
+        if (_icons.Count != 0)
+        {
+            var paths = _items.Select(item => item.IconPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in _icons.Keys)
+                if (!paths.Contains(path)) _icons.Remove(path);
+        }
         // A closed window's handle can be recycled while a slider message is in flight.
         var active = _items.Select(w => w.Target).ToHashSet();
         foreach (var old in _rowIds.Keys.Where(t => !active.Contains(t)).ToList()) _rowIds.Remove(old);
@@ -275,7 +323,7 @@ internal sealed class DimmerPanel : Window
             using var bitmap = icon.ToBitmap();
             using var memory = new MemoryStream();
             bitmap.Save(memory, ImageFormat.Png);
-            return _icons[path] = "data:image/png;base64," + Convert.ToBase64String(memory.ToArray());
+            return _icons[path] = "data:image/png;base64," + Convert.ToBase64String(memory.GetBuffer(), 0, (int)memory.Length);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or
             NotSupportedException or System.Runtime.InteropServices.ExternalException)
@@ -289,11 +337,11 @@ internal sealed class DimmerPanel : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
             _pending = false;
-            Push();
+            Push(levelsOnly: true);
         });
     }
 
-    private void Push()
+    private void Push(bool levelsOnly = false)
     {
         if (_basic != null)
         {
@@ -308,7 +356,9 @@ internal sealed class DimmerPanel : Window
             keysReady = _keysReady, wheelReady = _wheelReady,
             indicator = _settings.ShowLevel, login = _login, paused = _brightness.Paused,
             settings = _settingsOpen, warning = _warning, count = _brightness.Count,
-            windows = _items.Select(item => new
+            // Avoid serializing every title and PNG for each step of a drag.
+            levels = levelsOnly ? _items.ToDictionary(i => _rowIds[i.Target], i => _brightness.Level(i.Target)) : null,
+            windows = levelsOnly ? null : _items.Select(item => new
             {
                 id = _rowIds[item.Target], app = item.App, title = item.Title,
                 level = _brightness.Level(item.Target), icon = IconFor(item.IconPath)
@@ -336,6 +386,7 @@ internal sealed class DimmerPanel : Window
             _loading.Stop();
             _ready = true;
             Push();
+            if (!IsVisible) Dispatcher.BeginInvoke(DispatcherPriority.Background, SetBrowserActivity);
             return;
         }
         if (!IsVisible || !_ready) return;

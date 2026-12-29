@@ -148,17 +148,26 @@ internal sealed class Brightness : IDisposable
         _repair.Start();
     }
 
+    private Target FindTarget(nint hwnd)
+    {
+        // Location events arrive for unrelated windows too. Avoid an allocation
+        // per callback while a window is moving.
+        foreach (var target in _shades.Keys)
+            if (target.Hwnd == hwnd) return target;
+        return default;
+    }
+
     private void OnWindowEvent(nint hook, uint type, nint hwnd, int id, int child, uint thread, uint time)
     {
         if (Count == 0 || id != 0 || child != 0) return;
         if (type == 0x8001)
         {
-            var dead = _shades.Keys.FirstOrDefault(t => t.Hwnd == hwnd);
+            var dead = FindTarget(hwnd);
             if (dead != default) Remove(dead);
             return;
         }
         if (_pending || Paused) return;
-        if (type == 0x800B && !_shades.Keys.Any(t => t.Hwnd == hwnd)) return;
+        if (type == 0x800B && FindTarget(hwnd) == default) return;
         _pending = true;
         _dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
