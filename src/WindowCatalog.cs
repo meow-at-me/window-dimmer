@@ -42,15 +42,23 @@ internal static class WindowCatalog
         return new Target(hwnd, pid, tid);
     }
 
-    public static List<WindowItem> List()
+    public static List<WindowItem> List() => List([]);
+
+    public static List<WindowItem> List(IReadOnlyList<WindowItem> previous)
     {
         var windows = new List<WindowItem>();
         var apps = new Dictionary<uint, (string Name, string? Path)>();
+        // Never reopen a process just to read its executable path on every poll.
+        // Reuse metadata only while the original window identity is still valid.
+        foreach (var item in previous)
+            if (item.IconPath != null && !apps.ContainsKey(item.Target.Pid) && item.Target.Alive)
+                apps.Add(item.Target.Pid, (item.App, item.IconPath));
+        var title = new StringBuilder(512);
         EnumWindows((hwnd, _) =>
         {
             var target = Identify(hwnd);
             if (target == default) return true;
-            var title = new StringBuilder(512);
+            title.Clear();
             GetWindowText(hwnd, title, title.Capacity);
             string caption = title.ToString().Trim();
             if (caption.Length == 0) return true;

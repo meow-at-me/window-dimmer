@@ -39,8 +39,34 @@ jobs:
       - name: Desktop checks on the runner
         run: |
           dotnet run --project tests -c Release --no-build -- --edges --idle --desktop --capture --text
+      - name: Check editor focus and measure adjustment latency
+        run: |
+          dotnet run --project tests -c Release --no-build -- --focus
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tests -c Release --no-build -- --latency
       - name: Build portable and installer packages
-        run: .\build.ps1 -UseBuiltPanel
+        run: |
+          .\build.ps1 -UseBuiltPanel
+          Get-Content .\artifacts\release\SHA256SUMS.txt
+      - name: Verify MSI upgrade and removal on this runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.1 --pattern '*.msi' --dir artifacts/previous
+          $old = (Resolve-Path .\artifacts\previous\WindowDimmer-Setup-x64.msi).Path
+          if ((Get-FileHash $old).Hash -ne '519fd2706ab4059962c7a0f92f0508949457632fa0ebd3a9c1b7d9235a7cc99d') { throw 'Bad MSI baseline' }
+          $new = (Resolve-Path .\artifacts\release\WindowDimmer-Setup-x64.msi).Path
+          $installed = Join-Path $env:LOCALAPPDATA 'WindowDimmer\WindowDimmer.exe'
+          function Invoke-DimmerInstaller($operation, $msi) {
+            $setup = Start-Process msiexec.exe -ArgumentList "$operation ""$msi"" /qn /norestart" -WindowStyle Hidden -PassThru -Wait
+            if ($setup.ExitCode) { throw "Windows Installer failed ($($setup.ExitCode))" }
+          }
+          Invoke-DimmerInstaller /i $old
+          if (!(Test-Path $installed)) { throw 'Missing baseline installation' }
+          Invoke-DimmerInstaller /i $new
+          if ((Get-FileHash $installed).Hash -ne (Get-FileHash .\artifacts\release\WindowDimmer.exe).Hash) { throw 'MSI payload mismatch' }
+          Invoke-DimmerInstaller /x $new
+          if (Test-Path $installed) { throw 'Uninstall left the EXE in place' }
       - name: Compare startup and memory
         if: inputs.benchmark
         env:

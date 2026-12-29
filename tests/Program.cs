@@ -101,6 +101,7 @@ internal static partial class Program
             if (args.Contains("--capture")) Capture();
             if (args.Contains("--text")) TextTest();
             if (args.Contains("--fallback")) Fallback();
+            if (args.Contains("--focus")) FocusRetention();
             if (args.Contains("--idle")) Idle();
             if (args.Contains("--vscode")) Code();
             if (args.Contains("--obsidian")) Obsidian();

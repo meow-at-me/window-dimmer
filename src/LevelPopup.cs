@@ -24,6 +24,7 @@ internal sealed class LevelPopup : NativeWindow
     private bool _dark;
     private int _lastLevel;
     private uint _dpi;
+    private Native.Point _position;
     public bool IsVisible => IsWindowVisible(Handle);
 
     public LevelPopup()
@@ -34,6 +35,8 @@ internal sealed class LevelPopup : NativeWindow
             ExStyle = ExToolWindow | ExNoActivate | 0x80000 | 0x20, // layered, transparent
             Width = 1, Height = 1
         });
+        int disableTransitions = 1;
+        DwmSetWindowAttribute(Handle, 3, ref disableTransitions, sizeof(int));
         _timer.Tick += (_, _) => Dismiss();
     }
 
@@ -63,8 +66,8 @@ internal sealed class LevelPopup : NativeWindow
             if (border != null) g.DrawPath(border, path);
         }
         Fill(surface, new RectangleF(.5f, .5f, 201, 55), 14, rim);
-        Fill(track, new RectangleF(46, 25, 88, 6), 3);
-        Fill(ink, new RectangleF(46, 25, 88f * level / Brightness.Maximum, 6), 3);
+        Fill(track, new RectangleF(46, 26, 88, 4), 2);
+        Fill(ink, new RectangleF(46, 26, 88f * level / Brightness.Maximum, 4), 2);
         using var symbol = new Font("Segoe MDL2 Assets", 20, GraphicsUnit.Pixel);
         using var digits = new Font("Segoe UI Semibold", 17, GraphicsUnit.Pixel);
         using var align = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center };
@@ -82,7 +85,7 @@ internal sealed class LevelPopup : NativeWindow
         uint blend = 0x01FF0000; // AC_SRC_OVER, full opacity, per-pixel alpha
         nint image = bitmap.GetHbitmap(Color.FromArgb(0));
         nint dc = CreateCompatibleDC(0);
-        nint old = SelectObject(dc, image);
+        nint old = dc == 0 ? 0 : SelectObject(dc, image);
         try
         {
             if (old == 0 || !UpdateLayeredWindow(Handle, 0, ref origin, ref size, dc, ref offset, 0, ref blend, 2)) return false;
@@ -92,7 +95,7 @@ internal sealed class LevelPopup : NativeWindow
         finally
         {
             if (old != 0) SelectObject(dc, old);
-            DeleteDC(dc);
+            if (dc != 0) DeleteDC(dc);
             DeleteObject(image);
         }
     }
@@ -126,7 +129,16 @@ internal sealed class LevelPopup : NativeWindow
             Dismiss();
             return;
         }
-        SetWindowPos(Handle, Topmost, point.X, point.Y, 0, 0, NoSize | NoActivate | Show);
+        // Repainting a visible indicator does not need another show or z-order change.
+        if (!IsVisible || _position != point)
+        {
+            if (!SetWindowPos(Handle, Topmost, point.X, point.Y, 0, 0, NoSize | NoActivate | Show))
+            {
+                Dismiss();
+                return;
+            }
+            _position = point;
+        }
         _timer.Stop();
         _timer.Start();
     }

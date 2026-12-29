@@ -147,11 +147,14 @@ internal sealed class Shortcuts : IDisposable
         }
         if (code >= 0 && _enabled && (message == wheel || message == middleDown))
         {
-            var ev = Marshal.PtrToStructure<MouseEvent>(data);
-            int delta = message == middleDown ? 0 : (short)(ev.Data >> 16);
-            if (_modifiers == Mods.None || Held() != _modifiers || (message == wheel && delta == 0))
-                _steps.Clear();
-            else if (AdjustAt(ev.Location, delta)) return 1;
+            if (_modifiers == Mods.None || Held() != _modifiers) _steps.Clear();
+            else
+            {
+                var ev = Marshal.PtrToStructure<MouseEvent>(data);
+                int delta = message == middleDown ? 0 : (short)(ev.Data >> 16);
+                if (message == wheel && delta == 0) _steps.Clear();
+                else if (AdjustAt(ev.Location, delta)) return 1;
+            }
         }
         return CallNextHookEx(0, code, message, data);
     }

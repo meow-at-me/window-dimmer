@@ -60,7 +60,7 @@ internal sealed class DimmerPanel : Window
     {
         _brightness = brightness;
         _settings = settings;
-        _windows = windows ?? WindowCatalog.List;
+        _windows = windows ?? (() => WindowCatalog.List(_items));
         _preferencesFile = preferencesFile;
         _environment = environment ?? (() => CoreWebView2Environment.CreateAsync(null,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

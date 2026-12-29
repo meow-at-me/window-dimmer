@@ -78,6 +78,56 @@ internal static partial class Program
         Check(other.KeyboardReady && other.MouseReady, "shortcut registration recovers after conflict clears");
     }
 
+    // Dedicated desktop only. Observe focus changes on a real edit control
+    // during startup and repeated adjustments, without injecting any input.
+    private static void FocusRetention()
+    {
+        _ = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        using var editor = new Forms.Form { Text = "Focus sample", Width = 420, Height = 220 };
+        using var field = new Forms.TextBox { Text = "Keep this selection", Dock = Forms.DockStyle.Fill, Multiline = true };
+        editor.Controls.Add(field);
+        editor.Show();
+        editor.Activate();
+        field.Focus();
+        field.Select(5, 4);
+        Pump();
+        bool Focused() => field.Focused && GetForegroundWindow() == editor.Handle && field.SelectedText == "this";
+        Check(Focused(), "test editor owns the foreground and selection");
+        int lost = 0;
+        field.LostFocus += (_, _) => lost++;
+        var target = new Target(editor.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(editor.Handle, out _));
+        using var controller = new Brightness();
+        var popup = new LevelPopup();
+        var panel = new DimmerPanel(controller, new Settings(),
+            () => [new WindowItem(target, "Editor", "Focus sample", null)], openAtStartup: true);
+        try
+        {
+            popup.Prepare(Appearance.Light);
+            controller.Prepare();
+            panel.Open();
+            var until = DateTime.UtcNow.AddSeconds(20);
+            while (!panel.Ready && DateTime.UtcNow < until) Pump(50);
+            Check(panel.Ready && Focused() && lost == 0, "launch keeps focus in the editor");
+            panel.Open();
+            panel.Hide();
+            panel.Open();
+            Pump();
+            panel.Hide();
+            Check(Focused() && lost == 0, "repeat launch and reopen preserve focus");
+            foreach (int level in new[] { 75, 60, 40, 100, 115, 125, 150, 100 })
+            {
+                controller.Set(target, level);
+                popup.Display(target, level);
+                Pump(60);
+                Check(controller.Level(target) == level && popup.IsVisible && Focused() && lost == 0,
+                    $"editor keeps focus and selection with indicator at {level}%");
+            }
+            Pump(1100);
+            Check(!popup.IsVisible && Focused() && lost == 0, "indicator timeout preserves focus");
+        }
+        finally { panel.Close(); popup.Close(); }
+    }
+
     private static void Preview()
     {
         _ = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
