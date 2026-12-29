@@ -42,14 +42,19 @@ function Find-DimmerControl([string]$name) {
     $rootQuery=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$app.Id)
     $deadline=[DateTime]::UtcNow.AddSeconds(20)
     while ([DateTime]::UtcNow -lt $deadline -and !$app.HasExited) {
-        $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,$rootQuery)
-        foreach ($win in $windows) {
-            if ($win.Current.Name -eq 'Window Dimmer' -and $win.Current.BoundingRectangle.Width -gt 100) {
-                foreach ($control in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,$query)) {
-                    if ($control.Current.IsEnabled -and !$control.Current.IsOffscreen -and
-                        $control.Current.BoundingRectangle.Width -gt 0) {return $control}
+        try {
+            $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,$rootQuery)
+            foreach ($win in $windows) {
+                if ($win.Current.Name -eq 'Window Dimmer' -and $win.Current.BoundingRectangle.Width -gt 100) {
+                    foreach ($control in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,$query)) {
+                        if ($control.Current.IsEnabled -and !$control.Current.IsOffscreen -and
+                            $control.Current.BoundingRectangle.Width -gt 0) {return $control}
+                    }
                 }
             }
+        } catch [System.Runtime.InteropServices.COMException], [System.Windows.Automation.ElementNotAvailableException] {
+            # UI Automation can lose a provider during WebView initialization.
+            $root=[System.Windows.Automation.AutomationElement]::RootElement
         }
         Start-Sleep -Milliseconds 40
     }

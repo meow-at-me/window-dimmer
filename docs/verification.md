@@ -62,15 +62,55 @@ The [latency harness](../tests/Latency.cs) opens a temporary window in a separat
 
 | Action | Initial run | With preparation at startup | 95th percentile after preparation |
 | --- | ---: | ---: | ---: |
-| First wheel input, one sample per build | 601 ms | 101 ms | — |
-| Show the indicator again, 20 trials | 33 ms | 33 ms | 34 ms |
-| Continuous adjustments, 20 trials | 18 ms | 18 ms | 18 ms |
-| Move the test window, 20 trials | 35 ms | 35 ms | 50 ms |
-| Reapply 125% after reset, 11 trials | 266 ms | 84 ms | 85 ms |
+| First wheel input, one sample per build | 601 ms | 86 ms | — |
+| Show the indicator again, 20 trials | 33 ms | 33 ms | 33 ms |
+| Continuous adjustments, 20 trials | 18 ms | 18 ms | 19 ms |
+| Move the test window, 20 trials | 35 ms | 35 ms | 51 ms |
+| Reapply 125% after reset, 11 trials | 266 ms | 83 ms | 85 ms |
 
-Values for repeated trials are medians. In the measured run the hidden indicator and a spare color control took about 1.22 seconds to prepare at startup. Input during that work can still be slower. Additional simultaneous brightened windows may need new controls. The indicator stays visible for about 950 ms after the last input.
+Values for repeated trials are medians. In this run the test harness spent about 1.84 seconds preparing the hidden indicator and one spare color control. That happens once. Input during preparation can still be slower. Additional simultaneous brightened windows may need new controls. The indicator stays visible for about 950 ms after the last input.
+
+After the timing loop, the harness sampled private committed memory with one 480 × 240 test window running in a separate process. The harness used 84.5 MiB at 100%, 84.4 MiB at 50%, 84.4 MiB at 125%, and 84.4 MiB after resetting. The color control was already warm. This check does not measure GPU memory or predict the cost of adding more brightened windows.
 
 Run `dotnet run --project tests -c Release -- --latency` on an unlocked desktop. Add `--cold` to skip preparation in the current build. Timing varies with system load, display refresh rate and graphics drivers.
+
+## Memory and startup
+
+The table compares two self-contained x64 EXEs on the same Windows 11 laptop. The baseline was the development build at [2bbae5a](https://github.com/meow-at-me/window-dimmer/commit/2bbae5a). The optimized executable was built from [09e55b4](https://github.com/meow-at-me/window-dimmer/commit/09e55b4). Both used the same 45-second window for reopening the panel.
+
+| State | Processes | Private working set before | Private working set after | Private commit before | Private commit after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tray start, panel never opened | 1 | 164.7 MiB | 50.9 MiB | 192.1 MiB | 78.9 MiB |
+| Full panel open | 7 | 329.7 MiB | 204.1 MiB | 417.6 MiB | 295.1 MiB |
+| Hidden for about 3 seconds | 7 | 334.7 MiB | 193.8 MiB | 422.0 MiB | 295.2 MiB |
+| Hidden for about 50 seconds | 1 | 192.7 MiB | 64.1 MiB | 220.4 MiB | 94.4 MiB |
+
+The [measurement script](../tests/Measure-Memory.ps1) sums the app and its WebView2 children. Private working set counts resident pages private to these processes. Private commit also includes private allocations that may be outside RAM. The two columns overlap. Do not add them together. The figures exclude shared code, GPU allocations and other applications. They are snapshots from one run with no active adjustments, so expect variation with hardware, window count and WebView2 version.
+
+The [single-file EXE](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/overview) uses file-backed assemblies and precompiled application code. The small WPF surfaces use software rendering, while the browser and brightening control keep their own rendering paths. The app keeps one color control ready to avoid a long delay on a brightness increase. When a slider moves, only the levels and panel state cross the browser bridge. Unchanged titles and icons stay in place.
+
+### When can I adjust a window?
+
+The startup timer begins before Windows launches the EXE. It stops at the first visible, enabled slider with a nonempty bounding rectangle reported by Windows UI Automation. The test leaves the slider value alone. It requires an adjustable window to be open. The internal signal used to reopen the panel is created earlier and is excluded as a readiness criterion.
+
+| Action | Observed time |
+| --- | ---: |
+| Start the previous EXE under load, three launches | 11.66 s median (11.01–19.93 s) |
+| Start the optimized EXE under load, three launches | 5.80 s median (5.25–8.05 s) |
+| Open the panel for the first time from a running tray app | 1.49 s |
+| Reopen 0.4 s after hiding | 0.32 s |
+| Reopen after WebView2 was released | 1.64 s |
+
+The first two rows come from alternating builds during a busy session. They include process startup and the cost of finding the control. The other rows are single observations from the optimized tray run. Load and filesystem caching made a large difference. A separate quieter run of the earlier build took about 2.2 seconds. These figures are specific to the test laptop.
+
+A four-second timeout reduced memory sooner, but reopening after that point required a fresh browser. The release keeps the 45-second timeout for quick access, requests [low memory use](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.memoryusagetargetlevel) while hidden, and clears the window list on hide.
+
+To reproduce, close Window Dimmer, keep another ordinary window open and run the following from the project root after building. The script launches and closes its own copy. Leave the panel visible during the startup checks.
+
+```powershell
+.\tests\Measure-Memory.ps1 -Startup -Cycles 3
+.\tests\Measure-Memory.ps1 -Wait 50
+```
 
 ## Packaging and restarts
 

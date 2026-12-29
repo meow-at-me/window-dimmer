@@ -147,7 +147,13 @@ A C# desktop process tracks native window handles. It positions a click-through,
 
 The tray panel uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.shadcn.com/). Its [Slider](ui/components/ui/slider.tsx), [Switch](ui/components/ui/switch.tsx), buttons, tabs, tooltips, separators and key labels come from the shadcn registry. The build embeds the panel, fonts and styles into the EXE. WebView2 displays the local page. Window titles and icons are used to populate the list in memory. Window Dimmer does not upload window contents or store a browsing history.
 
-The panel releases its WebView after 45 seconds in the tray. The dimming engine and shortcuts keep running. Opening the panel again can take a moment.
+### Memory and startup
+
+For the lightest start, enable **Launch at sign-in** and use the shortcuts. The app starts in the tray without loading the browser. For a manual tray-only start, run `.\WindowDimmer.exe --background` in PowerShell.
+
+Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open can take a moment. Your adjustments and shortcuts keep working throughout.
+
+The portable file is larger in this version. Windows can load code directly from the file, which reduces the private memory used by the running app. The installer compresses the same EXE for download. See [memory and launch measurements](docs/verification.md#memory-and-startup) for results on the test laptop.
 
 <details>
 <summary><strong>Build from source and run tests</strong></summary>
@@ -186,7 +192,7 @@ dotnet run --project tests -c Release -- --obsidian
 dotnet run --project tests -c Release -- --office
 ```
 
-The desktop test samples a few pixels inside temporary windows. The text test writes a verified comparison to `artifacts\brightness-test.png`. The timing test measures the first adjustment, repeated adjustments and window tracking. The preview test renders sample titles and writes PNG files to `artifacts`. The browser check opens a local HTML file in temporary profiles for Chrome and Edge when installed at their default paths. The optional UI test uses Python Playwright and an installed Edge browser.
+The desktop test samples a few pixels inside temporary windows. The text test writes a verified comparison to `artifacts\brightness-test.png`. The timing test measures the first adjustment, repeated adjustments and window tracking. The preview and recovery tests render sample titles and write PNG files to `artifacts`. The browser check opens a local HTML file in temporary profiles for Chrome and Edge when installed at their default paths. The optional UI test uses Python Playwright and an installed Edge browser.
 
 The VS Code test opens two temporary files with a test profile and a local editing extension. The Obsidian test uses a temporary vault, profile and pop-out window. The Office test opens blank documents and plays a full-screen slide show. Run it when you can spare the desktop. Tests skip Obsidian and Office apps that are already open. Use `--ppt` for PowerPoint alone. The idle test waits for the normal 45-second timer.
 
