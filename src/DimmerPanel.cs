@@ -80,6 +80,9 @@ internal sealed class DimmerPanel : Window
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
+        // A slow startup or a second launch can finish after the user has
+        // started typing in another app. Only a direct tray click may activate.
+        ShowActivated = false;
         Topmost = true;
         Width = 410;
         Height = 432;
@@ -144,9 +147,10 @@ internal sealed class DimmerPanel : Window
         }
     }
 
-    public void Open()
+    public void Open(bool fromTray = false)
     {
-        if (IsVisible) { Fit(); Activate(); return; }
+        nint foreground = fromTray ? Native.GetForegroundWindow() : 0;
+        if (IsVisible) { Fit(); ActivateFromTray(); return; }
         _settingsOpen = false;
         _login = Settings.AtLogin();
         _warning = _brightness.Warning.Length > 0 ? _brightness.Warning : _shortcuts;
@@ -159,8 +163,13 @@ internal sealed class DimmerPanel : Window
         Reload();
         Show();
         Fit();
-        Activate();
+        ActivateFromTray();
         LoadBrowser();
+
+        void ActivateFromTray()
+        {
+            if (foreground != 0 && Native.GetForegroundWindow() == foreground) Activate();
+        }
     }
 
     private void ApplyAppearance()

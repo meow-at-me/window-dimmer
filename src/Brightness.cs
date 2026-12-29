@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.Windows.Threading;
 using static WindowDimmer.Native;
 
@@ -17,6 +16,7 @@ internal sealed class Brightness : IDisposable
     private readonly EventProc _callback;
     private readonly List<nint> _hooks = new();
     private bool _pending;
+    private Target[]? _tracked;
     private bool _keepReady;
     private Shade? _ready;
     public bool Paused { get; private set; }
@@ -86,6 +86,7 @@ internal sealed class Brightness : IDisposable
             if (!_shades.TryGetValue(target, out var shade))
             {
                 _shades.Add(target, shade = Acquire(level));
+                _tracked = null;
                 if (Count == 1) StartTracking();
             }
             else if (!shade.Alive || (_keepReady && (shade.Level > 100) != (level > 100)))
@@ -178,18 +179,21 @@ internal sealed class Brightness : IDisposable
 
     internal void Refresh(bool checkClip = true)
     {
-        foreach (var pair in _shades.ToArray())
+        // The event stream and the repair timer share a stable snapshot.
+        // A callback can drop a window while the loop is still running.
+        foreach (var target in _tracked ??= [.. _shades.Keys])
         {
-            if (!pair.Key.Alive) Remove(pair.Key);
-            else if (!pair.Value.Alive) Set(pair.Key, pair.Value.Level);
+            if (!_shades.TryGetValue(target, out var shade)) continue;
+            if (!target.Alive) Remove(target);
+            else if (!shade.Alive) Set(target, shade.Level);
             else
             {
-                if (!Paused && (checkClip || !IsWindowVisible(pair.Value.Handle)) && !CheckExclusion(pair.Key, pair.Value))
+                if (!Paused && (checkClip || !IsWindowVisible(shade.Handle)) && !CheckExclusion(target, shade))
                     continue;
-                try { pair.Value.Follow(pair.Key.Hwnd, Paused, checkClip); }
+                try { shade.Follow(target.Hwnd, Paused, checkClip); }
                 catch (Win32Exception)
                 {
-                    Remove(pair.Key, reuse: false);
+                    Remove(target, reuse: false);
                     Warn("Windows could not refresh the brightness effect. This window is back at 100%.");
                 }
             }
@@ -199,6 +203,7 @@ internal sealed class Brightness : IDisposable
     private void Remove(Target target, bool reuse = true)
     {
         if (!_shades.Remove(target, out var shade)) return;
+        _tracked = null;
         if (reuse) Release(shade);
         else shade.Dispose();
         if (Count == 0) StopTracking();
@@ -217,6 +222,7 @@ internal sealed class Brightness : IDisposable
         StopTracking();
         foreach (var shade in _shades.Values) Release(shade);
         _shades.Clear();
+        _tracked = null;
         Paused = false;
         if (Warning.Length != 0) Warn("");
         Changed?.Invoke();

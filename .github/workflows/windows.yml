@@ -1,0 +1,88 @@
+name: Windows checks
+on:
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Compare the published EXE with the candidate on this runner
+        type: boolean
+        default: false
+      draft:
+        description: Attach the verified MSI and EXE to a draft release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build UI and check the Windows host
+        run: |
+          npm.cmd --prefix ui ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd --prefix ui run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tests -c Release -- --input --fallback --preview
+      - name: Build portable and installer packages
+        run: .\build.ps1 -UseBuiltPanel
+      - name: Desktop checks on the runner
+        run: |
+          dotnet run --project tests -c Release --no-build -- --edges --idle --desktop --capture --text
+      - name: Compare startup and memory
+        if: inputs.benchmark
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.1 --pattern WindowDimmer.exe --dir artifacts/previous
+          $previous = '.\artifacts\previous\WindowDimmer.exe'
+          if ((Get-FileHash $previous).Hash -ne '1ef4635169efb719e301f751b45f4bda832636c3a64b3c3cea857081126d734e') { throw 'Bad baseline' }
+          Add-Type -AssemblyName System.Windows.Forms
+          $sample = [System.Windows.Forms.Form]::new()
+          $sample.Text = 'Window Dimmer sample'
+          $sample.Show()
+          try {
+            foreach ($name in 'previous','release','release','previous','previous','release') {
+              Write-Host $name
+              .\tests\Measure-Memory.ps1 -File ".\artifacts\$name\WindowDimmer.exe" -Startup -Automate
+            }
+            foreach ($name in 'previous','release') {
+              Write-Host $name
+              .\tests\Measure-Memory.ps1 -File ".\artifacts\$name\WindowDimmer.exe" -Automate
+            }
+          } finally { $sample.Dispose() }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          path: artifacts/release/
+          if-no-files-found: error
+          retention-days: 3
+
+  draft:
+    needs: windows
+    if: inputs.draft && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-x64
+      - name: Check hashes and prepare a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create v0.1.2 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Window Dimmer 0.1.2" --generate-notes WindowDimmer.exe WindowDimmer-Setup-x64.msi SHA256SUMS.txt

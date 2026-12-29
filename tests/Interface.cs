@@ -110,7 +110,7 @@ internal static partial class Program
         string preferences = Path.GetFullPath(Path.Combine("artifacts", "preview-settings.json"));
         var panel = new DimmerPanel(brightness, new Settings { Theme = Appearance.Light }, () => samples, preferences)
         {
-            ShowActivated = false, Topmost = false, Left = -6000, Top = -6000
+            Topmost = false, Left = -6000, Top = -6000
         };
         panel.Reload();
         panel.Show();
@@ -131,6 +131,7 @@ internal static partial class Program
         }
         Until(() => panel.Ready);
         Pump(450);
+        Check(!panel.ShowActivated && !panel.IsActive, "loading the full panel preserves keyboard focus");
         Check(Eval("document.querySelectorAll('[role=slider]').length") == "4", "real React sliders rendered in WebView2");
         BitmapSource Save(string name)
         {

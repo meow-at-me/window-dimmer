@@ -72,7 +72,7 @@ public partial class App : Application
         {
             ShowImageMargin = false, Renderer = new TrayRenderer(_settings)
         };
-        menu.Items.Add("Open Window Dimmer", null, (_, _) => _panel.Open());
+        menu.Items.Add("Open Window Dimmer", null, (_, _) => _panel.Open(fromTray: true));
         _pause = new Forms.ToolStripMenuItem("Pause dimming", null, (_, _) => _brightness.SetPaused(!_brightness.Paused));
         menu.Items.Add(_pause);
         menu.Items.Add("Reset all", null, (_, _) => _brightness.Reset());
@@ -89,7 +89,7 @@ public partial class App : Application
         };
         _tray.MouseClick += (_, args) =>
         {
-            if (args.Button == Forms.MouseButtons.Left) _panel.Open();
+            if (args.Button == Forms.MouseButtons.Left) _panel.Open(fromTray: true);
         };
     }
 

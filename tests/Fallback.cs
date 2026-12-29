@@ -70,12 +70,14 @@ internal static partial class Program
         {
             var panel = new DimmerPanel(brightness, new Settings { Theme = Appearance.Dark }, () => samples,
                 environment: factory, loadTimeout: TimeSpan.FromMilliseconds(timeout), openAtStartup: true)
-                { ShowActivated = false, Topmost = false, Left = -6000, Top = -6000 };
+                { Topmost = false, Left = -6000, Top = -6000 };
+            Check(!panel.ShowActivated, "opening a recovery panel must not take keyboard focus");
             Palette.Apply(panel, Appearance.Dark);
             panel.Show();
             panel.Reload();
             panel.LoadBrowser();
             Pump(200);
+            Check(!panel.IsActive, "recovery panel stayed inactive");
             return panel;
         }
         void Click(Button button)

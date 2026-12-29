@@ -1,17 +1,14 @@
-# Run from the repository root with Window Dimmer closed and another normal
-# window available. Only sample the process we launch and its WebViews.
+# Default to reading a running app without opening a panel or changing focus.
+# -Automate is for the dedicated test desktop. It launches and closes the app.
 param(
     [string] $File = '.\artifacts\release\WindowDimmer.exe',
     [ValidateRange(4,120)][int] $Wait = 50,
     [ValidateRange(1,20)][int] $Cycles = 1,
-    [switch] $Startup
+    [switch] $Startup,
+    [switch] $Automate
 )
 
 $ErrorActionPreference='Stop'
-if (Get-Process -Name WindowDimmer -ErrorAction SilentlyContinue){throw 'Close the running app before measurement.'}
-$exe=(Resolve-Path -LiteralPath $File).Path
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-$root=[System.Windows.Automation.AutomationElement]::RootElement
 function Get-DimmerMemory([string]$phase) {
     $app.Refresh()
     if($app.HasExited){ throw "App exited $($app.ExitCode)" }
@@ -31,6 +28,17 @@ function Get-DimmerMemory([string]$phase) {
     $committed=($group|Measure-Object PrivateBytes -Sum).Sum
     '{0,-20} {1,2} processes  {2,6:N1} MiB private WS ({3,6:N1} host)   {4,6:N1} MiB committed ({5,6:N1} host)' -f $phase,$group.Count,($privateWS/1MB),($hostProcess.WorkingSetPrivate/1MB),($committed/1MB),($hostProcess.PrivateBytes/1MB)
 }
+
+$running = @(Get-Process -Name WindowDimmer -ErrorAction SilentlyContinue)
+if (!$Automate) {
+    if (!$running.Count) { Write-Host 'Window Dimmer is not running.' }
+    foreach ($app in $running) { Get-DimmerMemory 'Current' }
+    return
+}
+if ($running.Count) { throw 'Close the running app before automated measurement.' }
+$exe=(Resolve-Path -LiteralPath $File).Path
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$root=[System.Windows.Automation.AutomationElement]::RootElement
 
 function Find-DimmerControl([string]$name) {
     $query=if ($name -eq 'Slider') {
