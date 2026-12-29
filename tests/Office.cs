@@ -117,13 +117,12 @@ internal static partial class Program
             }
             return false;
         }
-        bool raised = false;
-        if (!FindVisiblePoint())
+        // Let PowerPoint manage its own full-screen playback window.
+        bool raised = (ExStyle(target.Hwnd) & ExTopmost) == 0 && !label.EndsWith("show", StringComparison.Ordinal);
+        if (raised)
         {
-            Console.WriteLine($"{label} initial pointer obstruction: {ClassOf(Hit())}");
-            raised = (ExStyle(target.Hwnd) & ExTopmost) == 0;
-            if (raised && !SetWindowPos(target.Hwnd, Topmost, 0, 0, 0, 0, NoMove | NoSize | NoActivate))
-                Console.WriteLine($"Office position change failed: {Marshal.GetLastWin32Error()}");
+            if (!SetWindowPos(target.Hwnd, Topmost, 0, 0, 0, 0, NoMove | NoSize | NoActivate))
+                Console.WriteLine($"Test window position change failed: {Marshal.GetLastWin32Error()}");
             Pump(550);
         }
         if (!FindVisiblePoint()) Console.WriteLine($"Covered by {ClassOf(Hit())} at {pt}, frame {frame}, top={ExStyle(target.Hwnd):X}, iconic={IsIconic(target.Hwnd)}");
@@ -176,7 +175,11 @@ internal static partial class Program
         if (raised)
         {
             SetWindowPos(target.Hwnd, NotTopmost, 0, 0, 0, 0, NoMove | NoSize | NoActivate);
-            Pump(350);
+            for (int i = 0; i < 24; i++)
+            {
+                Pump(100);
+                if ((ExStyle(overlay) & ExTopmost) == 0 && GetWindow(target.Hwnd, Prev) == overlay) break;
+            }
             Check((ExStyle(overlay) & ExTopmost) == 0 && GetWindow(target.Hwnd, Prev) == overlay,
                 label + " returns to ordinary stacking");
         }
@@ -234,9 +237,17 @@ internal static partial class Program
                 var slide = OfficeTarget(PresentationHandle(true, main.Hwnd, mode == 2), label);
                 Check(slide != main && controller.Level(slide) == 100, label + " starts at original brightness");
                 CheckLiveWindow(controller, slide, 75, label);
+                show.Activate();
                 show.View.GotoSlide(2);
-                Pump(260);
-                Check((int)show.View.Slide.SlideIndex == 2 && controller.Level(slide) == 75, label + " slide navigation");
+                // PowerPoint can momentarily have no Slide object while transitioning.
+                bool onSecond = false;
+                for (int i = 0; i < 30 && !onSecond; i++)
+                {
+                    Pump(100);
+                    onSecond = (int)show.View.CurrentShowPosition == 2;
+                }
+                Check(onSecond && controller.Level(slide) == 75 && IsWindowVisible(controller.Overlay(slide)),
+                    label + " slide navigation");
                 nint old = controller.Overlay(slide);
                 show.View.Exit();
                 show = null;

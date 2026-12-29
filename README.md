@@ -39,6 +39,25 @@ If you use a trackpad or a mouse without a middle button, open the panel and dra
 
 Each top-level window gets its own level. Switching browser tabs, moving the window, or minimizing and restoring it keeps the level. For separate brightness on two tabs, drag one tab into a new window. A newly opened window starts at 100%. Closing a window clears its level when Windows destroys that window. Some messaging apps hide their windows instead, so the old level can return when you reopen them.
 
+### Using it with VS Code, Obsidian and Office
+
+| App | How to use it |
+| --- | --- |
+| **VS Code** | Choose **File → New Window** or press `Ctrl + Shift + N`. Open a file in each window. Find each file title in Window Dimmer and set its slider. All tabs, split editors and the terminal inside one window share its level. |
+| **Obsidian** | Move a note to a new window. The main window and the pop-out each get a slider, even within the same vault. Tabs or split panes within one window share a level. |
+| **PowerPoint** | Dim one presentation to 60% and leave another bright. Starting a slide show opens a separate window at 100%. During the show, point at the slide and use `Alt + Shift` with the mouse wheel. Press `Esc` to end the show. Your editing window keeps its previous level. |
+| **Word and Excel** | Use the row for the document or workbook you want to dim. You can keep editing while the window is dimmed. Click its percentage in Window Dimmer to restore 100%. |
+
+PowerPoint's windowed and full-screen shows were checked on one display. If you use Presenter View or screen sharing, check what the audience sees before presenting.
+
+### Sharing your screen
+
+**Do not assume that dimming is visible only to you.** Window Dimmer places a separate translucent window above the app. A screen or region capture can include that layer. A capture of the app alone can omit it. Version 0.1.1 does not detect meetings or automatically exclude the layer from recordings.
+
+- In [Google Meet](https://support.google.com/meet/answer/9308856?co=GENIE.Platform%3DDesktop&hl=en), share the specific Chrome tab when presenting a web page. For a desktop app, select its window.
+- In [Zoom](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0063824), share the specific application window. Capture behavior varies with the selected sharing mode.
+- Check the audience view from another device if you need to keep dimming on. For a predictable result, click **Pause** before sharing and **Resume** afterward. This temporarily removes all dimming and preserves your levels. To restore only the shared window, set it to **100%**.
+
 ## Make it yours
 
 Open the panel and select **Settings** in the upper right.
@@ -57,7 +76,9 @@ Changes save immediately. Appearance and control preferences live in `%LOCALAPPD
 
 ## Installation, updates and removal
 
-The downloads include the .NET runtime. The panel uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download). If the panel asks for it, install the Evergreen Runtime and reopen Window Dimmer. You don't need Node.js, Git or a development environment to run the app.
+The downloads include the .NET runtime. The full panel uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download). You don't need Node.js, Git or a development environment to run the app.
+
+If the full panel fails to start or takes longer than 12 seconds, **Basic controls** lets you adjust individual windows, pause, resume, reset and quit. Select **Retry panel** to return to the full interface without resetting your windows. If the problem repeats, install or repair the Evergreen WebView2 Runtime. Settings are available in the full interface.
 
 The early builds are unsigned. If Windows shows an unfamiliar publisher warning, verify the download before deciding whether to run it. In PowerShell, from the download folder, run the command for your file and compare its hash with [SHA256SUMS.txt](https://github.com/meow-at-me/window-dimmer/releases/latest/download/SHA256SUMS.txt) from the same release.
 
@@ -79,17 +100,20 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 | The wrong window changes | Mouse shortcuts follow the pointer. Keyboard shortcuts follow the active window. Click the intended window before using the keyboard. |
 | A window is missing | Open it on the current desktop, then reopen the panel. Background processes, most floating tools, shell surfaces and windows without a title are filtered out. |
 | A keyboard shortcut is unavailable | Choose another keyboard combination in Settings. Another application may already own the current one. |
+| Neither shortcut works | Use the sliders. Look for a warning in the panel and check that dimming is active. If the shortcuts are set to **Off**, choose a key pair in Settings. |
+| The settings could not be saved | Current changes work until you quit. Check that you can write to `%LOCALAPPDATA%\WindowDimmer`, then change a preference to retry. |
+| The panel moved off screen | Click the tray icon or run Window Dimmer again. It checks the available work area when reopened. |
 | A dark patch gets out of place | Pause and resume, or choose **Reset all** from the tray. If needed, quit Window Dimmer. Closing the process removes its overlays. |
 | It looks different on a recording | A screen capture can include the overlay while an individual app capture can omit it. Check your recording preview. |
 
 ## What works and what needs more testing
 
-The first release targets everyday desktop windows. Tests on Windows 11 x64 covered overlapping windows of the same process, pointer pass-through, moving, resizing, minimizing, restoring, closing, pause and reset. Separate Chrome and Edge test profiles were used to check the overlay bounds, pointer target, indicator and reset. KakaoTalk was detected in the window list. Individual chat windows still need hands-on testing.
+Version 0.1.1 was tested on Windows 11 x64 with real VS Code, Obsidian, PowerPoint, Word, Excel, Chrome and Edge windows. Tests also covered overlapping windows, changed window shapes, shortcut conflicts, damaged settings and recovery when the full panel fails. See [what was measured, simulated and left untested](docs/verification.md).
 
 The next round of testing focuses on four areas.
 
 1. **Mixed display scaling.** Move a dimmed window between displays at different scales, then maximize it. Check all four edges and watch for a delay during fast movement.
-2. **Messaging and special windows.** Test separate chats, always-on-top tools, menus, and custom window shapes. Report any dark area that remains after its window is hidden.
+2. **Messaging and special windows.** Test individual KakaoTalk chats, floating tools and menus. Report any dark area that remains after its window is hidden.
 3. **Full-screen and protected surfaces.** Check browser full-screen video, games, elevated apps and virtual desktop changes. Exclusive full-screen and protected content may bypass the overlay.
 4. **Long sessions.** Check responsiveness and memory use with many dimmed windows, particularly after sleep and resume.
 
@@ -130,11 +154,18 @@ Quit the running app before testing its global hotkeys. Run screen tests on an u
 
 ```powershell
 dotnet run --project tests -c Release
-dotnet run --project tests -c Release -- --desktop --input --preview --catalog
+dotnet run --project tests -c Release -- --edges --desktop --input --catalog
+dotnet run --project tests -c Release -- --capture
+dotnet run --project tests -c Release -- --fallback --preview --idle
 dotnet run --project tests -c Release -- --browsers
+dotnet run --project tests -c Release -- --vscode
+dotnet run --project tests -c Release -- --obsidian
+dotnet run --project tests -c Release -- --office
 ```
 
 The desktop test samples a few pixels inside temporary windows. The preview test renders sample titles and writes PNG files to `artifacts`. The browser check opens a local HTML file in temporary profiles for Chrome and Edge when installed at their default paths. The optional UI test uses Python Playwright and an installed Edge browser.
+
+The VS Code test opens two temporary files with a test profile and a local editing extension. The Obsidian test uses a temporary vault, profile and pop-out window. The Office test opens blank documents and plays a full-screen slide show. Run it when you can spare the desktop. Tests skip Obsidian and Office apps that are already open. Use `--ppt` for PowerPoint alone. The idle test waits for the normal 45-second timer.
 
 ```powershell
 python -m pip install playwright
