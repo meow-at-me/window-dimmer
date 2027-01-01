@@ -14,11 +14,12 @@ public partial class App : Application
     private Settings _settings = null!;
     private Brightness _brightness = null!;
     private Shortcuts _input = null!;
-    private DimmerPanel _panel = null!;
+    private DimmerPanel? _panel;
     private LevelPopup? _popup;
     private Forms.NotifyIcon _tray = null!;
     private Forms.ToolStripMenuItem _pause = null!;
     private bool _paused;
+    private int _trayCount = -1;
     private bool _exiting;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -39,24 +40,15 @@ public partial class App : Application
 
         _settings = Settings.Load();
         _brightness = new Brightness();
-        _panel = new DimmerPanel(_brightness, _settings, openAtStartup: !background);
-        MainWindow = _panel;
-        _panel.SettingsChanged += Configure;
-        _panel.ExitRequested += Quit;
-        _panel.Closing += (_, args) =>
-        {
-            if (_exiting) return;
-            args.Cancel = true;
-            _panel.Hide();
-        };
+        if (!background) CreatePanel(openAtStartup: true);
         _input = new Shortcuts(Change);
         _brightness.Changed += UpdateTray;
         CreateTray();
         _brightness.Error += OnDimmingError;
         Configure();
         _wait = ThreadPool.RegisterWaitForSingleObject(_activate, (_, _) =>
-            Dispatcher.BeginInvoke(() => { if (!_exiting) _panel.Open(); }), null, Timeout.Infinite, false);
-        if (!background) _panel.Open();
+            Dispatcher.BeginInvoke(() => { if (!_exiting) OpenPanel(); }), null, Timeout.Infinite, false);
+        if (!background) OpenPanel();
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
         {
             if (_exiting) return;
@@ -66,13 +58,38 @@ public partial class App : Application
         });
     }
 
+    private void CreatePanel(bool openAtStartup)
+    {
+        var panel = new DimmerPanel(_brightness, _settings, openAtStartup: openAtStartup);
+        _panel = panel;
+        MainWindow = panel;
+        panel.SettingsChanged += Configure;
+        panel.ExitRequested += Quit;
+        panel.Closing += (_, args) =>
+        {
+            if (_exiting) return;
+            args.Cancel = true;
+            panel.Hide();
+        };
+    }
+
+    private void OpenPanel(bool fromTray = false)
+    {
+        if (_panel == null)
+        {
+            CreatePanel(openAtStartup: true);
+            _panel!.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);
+        }
+        _panel.Open(fromTray);
+    }
+
     private void CreateTray()
     {
         var menu = new Forms.ContextMenuStrip
         {
             ShowImageMargin = false, Renderer = new TrayRenderer(_settings)
         };
-        menu.Items.Add("Open Window Dimmer", null, (_, _) => _panel.Open(fromTray: true));
+        menu.Items.Add("Open Window Dimmer", null, (_, _) => OpenPanel(fromTray: true));
         _pause = new Forms.ToolStripMenuItem("Pause dimming", null, (_, _) => _brightness.SetPaused(!_brightness.Paused));
         menu.Items.Add(_pause);
         menu.Items.Add("Reset all", null, (_, _) => _brightness.Reset());
@@ -89,14 +106,14 @@ public partial class App : Application
         };
         _tray.MouseClick += (_, args) =>
         {
-            if (args.Button == Forms.MouseButtons.Left) _panel.Open(fromTray: true);
+            if (args.Button == Forms.MouseButtons.Left) OpenPanel(fromTray: true);
         };
     }
 
     private void Configure()
     {
         _input.Configure(_settings, _brightness.Paused);
-        _panel.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);
+        _panel?.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);
     }
 
     private void Change(Target target, int delta)
@@ -115,6 +132,9 @@ public partial class App : Application
 
     private void UpdateTray()
     {
+        int count = _brightness.Warning.Length > 0 ? -2 : _brightness.Count;
+        if (_paused == _brightness.Paused && _trayCount == count) return;
+        _trayCount = count;
         if (_paused != _brightness.Paused)
         {
             _paused = _brightness.Paused;

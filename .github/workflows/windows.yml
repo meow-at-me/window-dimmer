@@ -58,9 +58,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.1.1 --pattern '*.msi' --dir artifacts/previous
+          gh release download v0.1.2 --pattern '*.msi' --dir artifacts/previous
           $old = (Resolve-Path .\artifacts\previous\WindowDimmer-Setup-x64.msi).Path
-          if ((Get-FileHash $old).Hash -ne '519fd2706ab4059962c7a0f92f0508949457632fa0ebd3a9c1b7d9235a7cc99d') { throw 'Bad MSI baseline' }
+          if ((Get-FileHash $old).Hash -ne '13345455c0b991edc55b37113123e90fccadc4d207147f97239585299bf7ff78') { throw 'Bad MSI baseline' }
           $new = (Resolve-Path .\artifacts\release\WindowDimmer-Setup-x64.msi).Path
           $installed = Join-Path $env:LOCALAPPDATA 'WindowDimmer\WindowDimmer.exe'
           function Invoke-DimmerInstaller($operation, $msi) {
@@ -78,9 +78,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.1.1 --pattern WindowDimmer.exe --dir artifacts/previous
+          gh release download v0.1.2 --pattern WindowDimmer.exe --dir artifacts/previous
           $previous = '.\artifacts\previous\WindowDimmer.exe'
-          if ((Get-FileHash $previous).Hash -ne '1ef4635169efb719e301f751b45f4bda832636c3a64b3c3cea857081126d734e') { throw 'Bad baseline' }
+          if ((Get-FileHash $previous).Hash -ne '8858ffc7d721638424ffc8a89ac4ff655929378744e51f61e4160a3b95c407b8') { throw 'Bad baseline' }
           Add-Type -AssemblyName System.Windows.Forms
           $sample = [System.Windows.Forms.Form]::new()
           $sample.Text = 'Window Dimmer sample'
@@ -150,9 +150,32 @@ jobs:
           dotnet run --project tests -c Release --no-build -- --restore --full
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project tests -c Release --no-build -- --stress
+      - name: Prepare test editors in the disposable VM
+        if: inputs.suite == 'apps'
+        run: |
+          $apps = Join-Path $env:LOCALAPPDATA Programs
+          $code = Join-Path $apps 'Microsoft VS Code'
+          if (!(Test-Path "$code\Code.exe") -and !(Test-Path "$env:ProgramFiles\Microsoft VS Code\Code.exe")) {
+            curl.exe --retry 3 -fsSL https://update.code.visualstudio.com/latest/win32-x64-archive/stable -o code.zip
+            7z x code.zip "-o$code" -y | Out-Null
+            $sign = Get-AuthenticodeSignature "$code\Code.exe"
+            if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Unexpected Code signature' }
+          }
+          curl.exe --retry 3 -fsSL https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.exe -o obsidian-setup.exe
+          if ((Get-FileHash obsidian-setup.exe).Hash -ne '7091e2cbb364120d9a217a63c9eb95e09998d19cd888d1a5dced8b6f461d7f4c') { throw 'Bad editor checksum' }
+          7z x obsidian-setup.exe -oobsidian-files -y | Out-Null
+          $archive = Get-ChildItem obsidian-files -Recurse -Filter 'app-64.7z' | Select-Object -First 1
+          7z x $archive.FullName "-o$apps\Obsidian" -y | Out-Null
+          if (!(Test-Path "$apps\Obsidian\Obsidian.exe")) { throw 'Obsidian not found' }
       - name: Installed desktop applications
         if: inputs.suite == 'apps'
-        run: dotnet run --project tests -c Release --no-build -- --browsers --vscode --obsidian --office
+        run: |
+          $failed = @()
+          foreach ($suite in '--browsers','--vscode','--obsidian','--office') {
+            dotnet run --project tests -c Release --no-build -- $suite
+            if ($LASTEXITCODE) { $failed += $suite }
+          }
+          if ($failed.Count) { throw "Failed tests $failed" }
 
   draft:
     needs: windows
@@ -169,5 +192,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check SHA256SUMS.txt
-          gh release create v0.1.2 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "Window Dimmer 0.1.2" --generate-notes WindowDimmer.exe WindowDimmer-Setup-x64.msi SHA256SUMS.txt
+          gh release create v0.1.3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Window Dimmer 0.1.3" --generate-notes WindowDimmer.exe WindowDimmer-Setup-x64.msi SHA256SUMS.txt

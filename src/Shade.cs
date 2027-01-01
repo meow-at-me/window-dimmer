@@ -90,7 +90,8 @@ internal sealed class Shade : IDisposable
         }
 
         Rect frame = Frame(target);
-        if (frame.Width < 1 || frame.Height < 1 || MonitorFromWindow(target, 0) == 0)
+        var monitor = MonitorFromWindow(target, 0);
+        if (frame.Width < 1 || frame.Height < 1 || monitor == 0)
         {
             Hide();
             return;
@@ -110,7 +111,7 @@ internal sealed class Shade : IDisposable
 
         nint previous = GetWindow(target, Prev);
         uint dpi = GetDpiForWindow(Handle);
-        bool square = IsZoomed(target) || frame == Monitor(MonitorFromWindow(target, 2)).Bounds;
+        bool square = IsZoomed(target) || frame == Monitor(monitor).Bounds;
         bool visible = IsWindowVisible(Handle);
         bool resize = _last.Width != frame.Width || _last.Height != frame.Height;
         if (checkClip || resize || !visible || square != _square || dpi != _dpi)

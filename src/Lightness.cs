@@ -73,12 +73,19 @@ internal sealed class Lightness : IDisposable
 
     public bool Align(Rect frame)
     {
-        if (_frame != frame || !_redraw.IsEnabled)
+        bool moved = _frame != frame;
+        if (moved)
         {
-            if (!SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, NoZOrder | NoActivate) ||
-                !MagSetWindowSource(_control, frame)) return false;
+            if ((_frame.Width != frame.Width || _frame.Height != frame.Height) &&
+                !SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, NoZOrder | NoActivate)) return false;
+            if (!MagSetWindowSource(_control, frame)) return false;
             _frame = frame;
-            InvalidateRect(_control, 0, true);
+        }
+        // Minimize stops repainting but keeps the control and source. Resume
+        // without reallocating the surface when its geometry has not changed.
+        if (moved || !_redraw.IsEnabled)
+        {
+            InvalidateRect(_control, 0, false);
             _redraw.Start();
         }
         return true;

@@ -16,6 +16,7 @@ internal sealed class Brightness : IDisposable
     private readonly EventProc _callback;
     private readonly List<nint> _hooks = new();
     private bool _pending;
+    private Target _pendingTarget;
     private Target[]? _tracked;
     private bool _keepReady;
     private Shade? _ready;
@@ -96,7 +97,9 @@ internal sealed class Brightness : IDisposable
             }
             if (shade.Level != level) shade.Set(level);
             if (!CheckExclusion(target, shade)) return;
-            shade.Follow(target.Hwnd, Paused);
+            // A level change doesn't normally change the shape. Follow still
+            // clips on show, resize or DPI changes and the repair pass checks regions.
+            shade.Follow(target.Hwnd, Paused, checkClip: false);
         }
         catch (Exception error) when (error is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
@@ -167,13 +170,31 @@ internal sealed class Brightness : IDisposable
             if (dead != default) Remove(dead);
             return;
         }
-        if (_pending || Paused) return;
-        if (type == 0x800B && FindTarget(hwnd) == default) return;
+        if (Paused) return;
+        var target = FindTarget(hwnd);
+        // Keep restoration out of the queue behind unrelated window events.
+        // A late location event can be the first one with usable bounds.
+        if (target != default && type is 23 or 0x8002 or 0x8018 or 0x800B or 3 &&
+            _shades.TryGetValue(target, out var shade) && !IsWindowVisible(shade.Handle) &&
+            IsWindowVisible(hwnd) && !IsIconic(hwnd))
+            RefreshOne(target, false);
+
+        // Reordering and foreground changes can affect multiple layers.
+        if (type is 3 or 0x8004) target = default;
+        else if (target == default) return;
+        if (_pending)
+        {
+            if (_pendingTarget != target) _pendingTarget = default;
+            return;
+        }
         _pending = true;
+        _pendingTarget = target;
         _dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
             _pending = false;
-            Refresh(checkClip: false);
+            if (Paused) return;
+            if (_pendingTarget == default) Refresh(checkClip: false);
+            else RefreshOne(_pendingTarget, false);
         });
     }
 
@@ -182,21 +203,21 @@ internal sealed class Brightness : IDisposable
         // The event stream and the repair timer share a stable snapshot.
         // A callback can drop a window while the loop is still running.
         foreach (var target in _tracked ??= [.. _shades.Keys])
+            RefreshOne(target, checkClip);
+    }
+
+    private void RefreshOne(Target target, bool checkClip)
+    {
+        if (!_shades.TryGetValue(target, out var shade)) return;
+        if (!target.Alive) { Remove(target); return; }
+        if (!shade.Alive) { Set(target, shade.Level); return; }
+        if (!Paused && (checkClip || !IsWindowVisible(shade.Handle)) && !CheckExclusion(target, shade))
+            return;
+        try { shade.Follow(target.Hwnd, Paused, checkClip); }
+        catch (Win32Exception)
         {
-            if (!_shades.TryGetValue(target, out var shade)) continue;
-            if (!target.Alive) Remove(target);
-            else if (!shade.Alive) Set(target, shade.Level);
-            else
-            {
-                if (!Paused && (checkClip || !IsWindowVisible(shade.Handle)) && !CheckExclusion(target, shade))
-                    continue;
-                try { shade.Follow(target.Hwnd, Paused, checkClip); }
-                catch (Win32Exception)
-                {
-                    Remove(target, reuse: false);
-                    Warn("Windows could not refresh the brightness effect. This window is back at 100%.");
-                }
-            }
+            Remove(target, reuse: false);
+            Warn("Windows could not refresh the brightness effect. This window is back at 100%.");
         }
     }
 
