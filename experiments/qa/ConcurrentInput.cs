@@ -87,14 +87,23 @@ internal static partial class Program
                     throw new InvalidOperationException("Fixture covered.");
                 }
                 Forms.Cursor.Position = new System.Drawing.Point(p.X, p.Y);
+                // Set up the pointer before sending anything. A delayed cursor
+                // move on the hosted desktop must not turn into a stray notch.
+                var move = Stopwatch.StartNew();
+                Await(() => GetCursorPos(out var actual) && actual.X == p.X && actual.Y == p.Y &&
+                    GetAncestor(WindowFromPoint(actual), 2) == window, "Pointer did not reach the fixture", 500);
+                Console.WriteLine($"POINTER editor={window == a} settle={move.Elapsed.TotalMilliseconds:F2} ms");
             }
             static LivePacket Key(int vk, bool up = false) => new()
                 { Type = 1, VirtualKey = (ushort)vk, KeyFlags = up ? 2u : 0u };
             void Wheel(nint window, int steps)
             {
                 Poll();
-                if (!GetCursorPos(out var p) || GetAncestor(WindowFromPoint(p), 2) != window)
-                    throw new InvalidOperationException("Wheel would miss the fixture.");
+                if (!GetCursorPos(out var p)) throw new InvalidOperationException("Pointer unavailable");
+                nint hit = GetAncestor(WindowFromPoint(p), 2);
+                if (hit != window)
+                    throw new InvalidOperationException($"Wheel would miss the fixture. Editor={window == a} " +
+                        $"hit={ClassOf(hit)} at ({p.X},{p.Y}) target={Frame(window)}");
                 var (first, second) = WheelModifiers;
                 send([Key(first), Key(second), new LivePacket { MouseFlags = 0x0800, WheelDelta = steps * 120 },
                     Key(second, true), Key(first, true)]);
