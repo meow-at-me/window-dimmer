@@ -250,6 +250,11 @@ internal static partial class Program
             Until(Prepared, "Waiting for background registration and protected layer", 20000);
             Check(true, "registered background instance ready");
             VerifyText();
+            if (Environment.GetEnvironmentVariable("DIMMER_LOAD_KEYS") == "true")
+            {
+                LoadingKeys(app, editor, field, Tick, Send);
+                return;
+            }
             const int ctrl = 0x11, alt = 0x12;
             var (first, second) = WheelModifiers;
             const int pageUp = 0x21, pageDown = 0x22, home = 0x24;

@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup, indicator, loading]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup, indicator, loading, typing]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -128,6 +128,7 @@ jobs:
         mode: >-
           ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]'
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
+           || inputs.suite == 'typing' && '["default","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
            || inputs.suite == 'pair' && '["forward","reverse"]'
@@ -212,13 +213,25 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Measure-Gpu.ps1 -Cover
       - name: Real desktop input into a disposable text editor
-        if: inputs.suite == 'live' || inputs.suite == 'menu' || inputs.suite == 'dispatch'
+        if: contains(fromJSON('["live","menu","dispatch","typing"]'), inputs.suite)
         timeout-minutes: 12
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_CHORD: ${{ inputs.suite == 'dispatch' && 'default' || matrix.mode }}
           COMPARE_QUEUE: ${{ inputs.suite == 'dispatch' }}
+          DIMMER_LOAD_KEYS: ${{ inputs.suite == 'typing' }}
         run: |
+          if ($env:DIMMER_LOAD_KEYS -eq 'true') {
+            $env:DIMMER_LOAD_READY_EVENT = 'Local\WindowDimmer.PanelReady.QA'
+            $hostCode = Get-Content src/DimmerPanel.cs -Raw
+            $anchor = 'Dispatcher.BeginInvoke(DispatcherPriority.Background, SetBrowserActivity);'
+            $signal = 'using (var ready = System.Threading.EventWaitHandle.OpenExisting(Environment.GetEnvironmentVariable("DIMMER_LOAD_READY_EVENT")!)) ready.Set();'
+            $at = $hostCode.IndexOf('if (cmd.action == "ready")')
+            if ($at -lt 0) { throw 'Missing browser ready callback' }
+            $pos = $hostCode.IndexOf($anchor, $at)
+            if ($pos -lt 0) { throw 'Missing browser response' }
+            $hostCode.Insert($pos, $signal) | Set-Content src/DimmerPanel.cs
+          }
           .\build.ps1 -UseBuiltPanel -SkipInstaller
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $app = 'artifacts/release/WindowDimmer.exe'
@@ -235,6 +248,7 @@ jobs:
           }
           Copy-Item experiments/qa/LiveInput.cs tests
           Copy-Item experiments/qa/ConcurrentInput.cs tests
+          Copy-Item experiments/qa/LoadingKeys.cs tests
           $entry = 'if (args.Contains("--latency-target"))'
           $code = Get-Content tests/Program.cs -Raw
           if (!$code.Contains($entry)) { throw 'Test entry point changed' }
