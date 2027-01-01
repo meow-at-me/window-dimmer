@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Interop;
@@ -76,10 +78,55 @@ internal static partial class Program
             var engine = new Brightness();
             var layers = new nint[size];
             var children = new nint[size];
+            var effects = new Lightness?[size];
+            var ticks = new int[size];
             var paints = new int[size];
             var last = new long[size];
             var gaps = new long[size];
             int timers = 0, layerTimers = 0;
+
+            // Inspect the owning STA outside the timed interval. A hidden HWND
+            // can keep a timer running without ever receiving a queued paint.
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            const BindingFlags shared = BindingFlags.Static | BindingFlags.NonPublic;
+            var shades = (Dictionary<Target, Shade>)typeof(Brightness).GetField("_shades", instance)!.GetValue(engine)!;
+            var effect = typeof(Shade).GetField("_lightness", instance)!;
+            var type = typeof(Lightness);
+            var redraw = type.GetField("_redraw", instance);
+            var timer = type.GetField("_timer", instance);
+            var running = type.GetField("Running", instance);
+            var registry = type.GetField("_running", shared);
+            var clock = type.GetField("_clock", shared);
+            var visible = type.GetField("_visible", shared);
+            string variant = redraw != null && registry == null ? "control" :
+                registry != null && timer != null && clock == null ? "nativeclock" :
+                registry != null && clock != null && running != null && visible != null ? "sharedclock" :
+                throw new InvalidOperationException("Unknown redraw clock");
+
+            bool Enabled(Lightness item) => redraw?.GetValue(item) is DispatcherTimer d ? d.IsEnabled :
+                timer?.GetValue(item) is nuint id ? id != 0 : (bool)running!.GetValue(item)!;
+
+            void VerifyClocks(string phase, int expected)
+            {
+                var entries = registry?.GetValue(null) as Dictionary<nint, Lightness>;
+                var snapshot = visible?.GetValue(null) as Lightness[];
+                bool ticking = clock?.GetValue(null) is DispatcherTimer d && d.IsEnabled;
+                int actual = 0, count = 0;
+                for (int i = 0; i < size; i++)
+                {
+                    if (effects[i] is not { } item) continue;
+                    bool enabled = Enabled(item);
+                    if (enabled) { actual |= 1 << i; count++; }
+                    if ((registry != null && (entries?.GetValueOrDefault(layers[i]) == item) != enabled) ||
+                        (snapshot != null && (Array.IndexOf(snapshot, item) >= 0) != enabled))
+                        throw new InvalidOperationException($"Clock membership mismatch {phase} row={i}");
+                }
+                if (actual != expected || (registry != null && (entries?.Count ?? 0) != count) ||
+                    (snapshot != null && snapshot.Length != count) || (clock != null && ticking != (count > 0)))
+                    throw new InvalidOperationException($"Clock mismatch {phase} expected={expected:X2} actual={actual:X2} " +
+                        $"registered={entries?.Count} cached={snapshot?.Length} shared={ticking}");
+            }
+
             // No per-message allocations, forced paints or polling. These are
             // queued paints of individual magnifier controls, not displayed frames.
             void Observe(ref MSG msg, ref bool handled)
@@ -87,7 +134,8 @@ internal static partial class Program
                 if (msg.message == 0x113)
                 {
                     timers++;
-                    if (msg.hwnd != 0 && Array.IndexOf(layers, msg.hwnd) >= 0) layerTimers++;
+                    int row = msg.hwnd == 0 ? -1 : Array.IndexOf(layers, msg.hwnd);
+                    if (row >= 0) { layerTimers++; ticks[row]++; }
                 }
                 if (msg.message != 15 || msg.hwnd == 0) return;
                 int i = Array.IndexOf(children, msg.hwnd);
@@ -98,20 +146,31 @@ internal static partial class Program
                 paints[i]++;
             }
 
+            void ReadLayer(int i)
+            {
+                var layer = layers[i] = engine.Overlay(targets[i]);
+                if (layer == 0 || (children[i] = ChildOfLayer(layer, 0, "Magnifier", null)) == 0 ||
+                    GetWindowThreadProcessId(children[i], out uint pid) == 0 || pid != p.Id ||
+                    effect.GetValue(shades[targets[i]]) is not Lightness current)
+                    throw new InvalidOperationException($"Missing magnifier {i}");
+                if (effects[i] is { } old && old != current && Enabled(old))
+                    throw new InvalidOperationException($"Replaced effect still ticking row={i}");
+                effects[i] = current;
+            }
+
             void Boost(int i)
             {
                 engine.Set(targets[i], 125);
-                var layer = layers[i] = engine.Overlay(targets[i]);
-                if (layer == 0 || (children[i] = ChildOfLayer(layer, 0, "Magnifier", null)) == 0 ||
-                    GetWindowThreadProcessId(children[i], out uint pid) == 0 || pid != p.Id)
-                    throw new InvalidOperationException($"Missing magnifier {i}");
+                ReadLayer(i);
             }
 
             void Measure(string phase, int count, int seconds, bool paused = false, int minimized = 0, int hidden = 0)
             {
                 bool Active(int i) => i < count && !paused && ((minimized | hidden) & (1 << i)) == 0;
+                int active = paused ? 0 : ((1 << count) - 1) & ~(minimized | hidden);
                 void Verify()
                 {
+                    VerifyClocks(phase, active);
                     if (Volatile.Read(ref lost) != 0 || GetForegroundWindow() != foreground || engine.Count != count ||
                         engine.Paused != paused || engine.Warning.Length != 0)
                         throw new InvalidOperationException($"Focus or engine state changed during {phase}");
@@ -127,6 +186,7 @@ internal static partial class Program
                         if (i < count && (!GetWindowDisplayAffinity(layer, out uint mode) || mode != ExcludeFromCapture ||
                             !GetLayeredWindowAttributes(layer, out _, out byte alpha, out uint flags) ||
                             (flags & 2) == 0 || alpha != Shade.Alpha(125) ||
+                            effect.GetValue(shades[t]) != effects[i] ||
                             ChildOfLayer(layer, 0, "Magnifier", null) != children[i]))
                             throw new InvalidOperationException($"Layer protection or opacity mismatch {phase} row={i}");
                         Rect r = bounds[i];
@@ -149,6 +209,7 @@ internal static partial class Program
                 int handles = p.HandleCount;
                 uint gdi = GetGuiResources(p.Handle, 0), user = GetGuiResources(p.Handle, 1);
                 timers = layerTimers = 0;
+                Array.Clear(ticks);
                 Array.Clear(paints);
                 Array.Clear(gaps);
                 stop.Start();
@@ -170,18 +231,54 @@ internal static partial class Program
                 Console.WriteLine($"MULTICLOCK phase={phase} n={count} seconds={wall:F3} bytes_s={bytes / wall:F1} " +
                     $"sta_bytes_s={sta / wall:F1} collections={g0}/{g1}/{g2} cpu_ms={cpuMs:F1} one_core_pct={cpuMs / wall / 10:F2} " +
                     $"handles={handles}->{p.HandleCount} gdi={gdi}->{GetGuiResources(p.Handle, 0)} user={user}->{GetGuiResources(p.Handle, 1)} " +
-                    $"timer_msgs={timers} layer_timer_msgs={layerTimers}");
+                    $"timer_msgs={timers} layer_timer_msgs={layerTimers} clock={variant} active_mask={active:X2}");
                 bool valid = wall >= seconds - .05;
                 for (int i = 0; i < size; i++)
                 {
                     double gap = Math.Max(gaps[i], finish - last[i]) * 1000d / Stopwatch.Frequency;
-                    if (i < count || paints[i] > 0)
+                    if (i < count || paints[i] > 0 || ticks[i] > 0)
                         Console.WriteLine($"MULTICLOCK-ROW phase={phase} row={i} active={Active(i)} paints={paints[i]} " +
-                            $"hz={paints[i] / wall:F2} max_gap_ms={(Active(i) ? gap : 0):F2}");
+                            $"hz={paints[i] / wall:F2} max_gap_ms={(Active(i) ? gap : 0):F2} timer_msgs={ticks[i]}");
                     valid &= Active(i) ? paints[i] > 0 && gap < 1000 : paints[i] == 0;
+                    if (timer != null) valid &= (ticks[i] > 0) == Active(i);
                 }
                 Verify();
                 Check(valid, $"multiclock {phase} duration and paint liveness");
+            }
+
+            // Separate from the cost samples. Lose one test-owned host while a
+            // second is active. Only the periodic repair may replace the host.
+            void LoseHost()
+            {
+                Array.Clear(effects); // Reset already verified every retired clock.
+                Boost(0);
+                Boost(1);
+                DispatchFor(TimeSpan.FromMilliseconds(150));
+                VerifyClocks("before-loss", 3);
+                bool Protected(int i) => engine.Level(targets[i]) == 125 && engine.Overlay(targets[i]) == layers[i] &&
+                    ClassOf(layers[i]) == "WindowDimmer.Shade" && IsWindowVisible(layers[i]) &&
+                    GetWindowThreadProcessId(layers[i], out uint pid) != 0 && pid == p.Id &&
+                    ChildOfLayer(layers[i], 0, "Magnifier", null) == children[i] && IsWindowVisible(children[i]) &&
+                    GetWindowDisplayAffinity(layers[i], out uint mode) && mode == ExcludeFromCapture &&
+                    targets[i].Alive && GetWindowDisplayAffinity(targets[i].Hwnd, out uint source) && source == 0;
+                nint host = layers[0], child = children[0];
+                Check(Protected(0) && Protected(1) && host != layers[1] && host != targets[0].Hwnd,
+                    "multiclock fault confined to a protected fixture layer");
+                Check(DestroyWindow(host) && !IsWindow(host) && !IsWindow(child) && Protected(1),
+                    "multiclock lost only the selected host");
+                // Both trials unregister synchronously in WM_NCDESTROY.
+                // The control stops its per-window timer on a later tick.
+                if (registry != null) VerifyClocks("lost", 2);
+                DispatchFor(TimeSpan.FromMilliseconds(800));
+                ReadLayer(0);
+                VerifyClocks("repaired", 3);
+                Check(engine.Count == 2 && engine.Warning.Length == 0 && layers[0] != host && children[0] != child &&
+                    Protected(0) && Protected(1), "multiclock repair restored both protected layers");
+                Array.Clear(paints);
+                DispatchFor(TimeSpan.FromMilliseconds(350));
+                Check(paints[0] > 0 && paints[1] > 0 && Protected(0) && Protected(1),
+                    "multiclock repaired and surviving controls both repaint");
+                Console.WriteLine($"MULTICLOCK-FAULT clock={variant} replaced=1 recovered_paints={paints[0]} peer_paints={paints[1]}");
             }
 
             void Show(int i, int command) => sourceUI.Invoke(() => { ShowWindow(targets[i].Hwnd, command); });
@@ -213,14 +310,13 @@ internal static partial class Program
                 Measure("resumed-eight", 8, 3);
                 engine.Reset();
                 Measure("reset", 0, 2);
-                Boost(0); // Dispose with a clock running, including a possible parked layer.
-                DispatchFor(TimeSpan.FromMilliseconds(350));
+                LoseHost(); // Dispose with both clocks running.
             }
             finally
             {
                 ComponentDispatcher.ThreadFilterMessage -= Observe;
-                engine.Dispose();
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
+                try { engine.Dispose(); VerifyClocks("disposed", 0); }
+                finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
             }
             Check(Array.TrueForAll(layers, h => !IsWindow(h)) && Array.TrueForAll(children, h => !IsWindow(h)),
                 "multiclock layer and child windows destroyed");
