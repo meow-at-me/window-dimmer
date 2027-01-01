@@ -114,13 +114,14 @@ internal static partial class Program
             rows.Add(new WindowItem(second, "Second source", "Editor", null));
             // Observe actual host replies without replacing either side of the bridge.
             Eval("""
-                window.life = {ack:-1, ids:[], empty:-1, ordered:true, replies:0}
+                window.life = {ack:-1, ids:[], empty:-1, ordered:true, replies:0, lists:[]}
                 window.chrome.webview.addEventListener("message", ({data}) => {
                   if (!Number.isSafeInteger(data.ack) || data.ack < life.ack) life.ordered = false
                   life.ack = data.ack
                   life.replies++
                   if (data.windows !== null) life.ids = data.windows.map(row => row.id)
                   else if (!Object.keys(data.levels).length) life.empty = data.ack
+                  if (data.windows?.length) life.lists.push(data.windows.map(row => row.level))
                 })
                 life.key = (i, key) => {
                   const thumb = document.querySelectorAll('[role=slider]')[i]
@@ -207,6 +208,32 @@ internal static partial class Program
             Verify(70, 95);
             Edit("life.key(0,'ArrowRight')", 75);
             Verify(75, 95);
+            // Reopen a suspended browser with the brightness changed while hidden.
+            // Count complete nonempty lists on the receiving side, excluding the
+            // privacy clear sent on hide and all incremental updates.
+            Eval("life.lists = []");
+            List<double> open = [];
+            long allocated = 0;
+            const int cycles = 12;
+            for (int i = 0; i < cycles; ++i)
+            {
+                int next = i % 2 == 0 ? 70 : 75;
+                panel.Hide();
+                Pump(200);
+                controller.Set(target, next);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                panel.Open();
+                allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                open.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                Check(ReferenceEquals(panel.Web, web) && !panel.IsActive, "reuse nonactivating browser");
+                Verify(next, 95);
+            }
+            var lists = JsonSerializer.Deserialize<int[][]>(Eval("life.lists"))!;
+            Console.WriteLine($"LIFECYCLE reopens={cycles} lists={lists.Length} managed-bytes/open={allocated / cycles}");
+            Report("panel synchronous reopen", open);
+            Check(lists.Length >= cycles && lists.All(v => v.Length == 2 && v[1] == 95),
+                "all delivered lists include both window levels");
             controller.Reset();
             Verify(100, 100);
         }
