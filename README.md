@@ -1,6 +1,6 @@
 # Window Dimmer
 
-> **Experimental branch.** The links below install the published version. This branch is on hold because a restored window can briefly show the wrong brightness above 100%. See [restore and input results](docs/restore-tests.md) for the measurements and limits.
+> **Experimental branch.** The links below install the published version. This branch is on hold. Above 100%, a window can briefly show the wrong brightness after a restore or pick up color from a window that just moved away. Keep sensitive windows at **100% or lower**. See [restore and input results](docs/restore-tests.md) for the measurements and limits.
 >
 > **If typing stalls after scrolling**, press `Esc` to close any open menu. In **Settings → Mouse wheel**, select **Ctrl + Shift** or **Off**. Version 0.1.2 starts with **Alt + Shift**. The experimental build defaults to **Ctrl + Shift** and keeps any saved choice.
 
@@ -135,6 +135,8 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 | The settings could not be saved | Current changes work until you quit. Check that you can write to `%LOCALAPPDATA%\WindowDimmer`, then change a preference to retry. |
 | The panel moved off screen | Click the tray icon or run Window Dimmer again. It checks the available work area when reopened. |
 | A dark patch gets out of place | Pause and resume, or choose **Reset all** from the tray. If needed, quit Window Dimmer. Closing the process removes its overlays. |
+| A brightened window briefly shows an old color | Return it to **100%**. To make it stand out, try dimming the surrounding windows instead. This also reduces the work Windows does while other apps overlap it. |
+| The number jumps back after dragging or holding an arrow key | Check the final percentage. On this experimental branch the panel keeps the requested value visible until Windows confirms the result. The published installer does not include that change. |
 | The recording shows the adjustment | Check that you are using 0.1.1 or later. Share a single app or tab and check the audience view. Use **Pause** if the recorder still includes the effect. |
 | A layer could not be excluded from capture | Leave the window at 100%. Check that your version of Windows supports capture exclusion, then try again. |
 
