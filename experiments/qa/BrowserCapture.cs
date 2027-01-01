@@ -159,6 +159,9 @@ internal static partial class Program
                 } while (timer.ElapsedMilliseconds < milliseconds);
                 return false;
             }
+            // Allow the same cold start period as the browser integration tests.
+            // Never send input unless this process exposes the unique page token.
+            var launch = Stopwatch.StartNew();
             if (!Wait(() =>
             {
                 EnumWindows((h, _) =>
@@ -168,7 +171,9 @@ internal static partial class Program
                     return false;
                 }, 0);
                 return host != 0;
-            }, 15000)) throw new CaptureUnavailable("local probe page unavailable");
+            }, 30000))
+                throw new CaptureUnavailable($"local probe page unavailable after {launch.ElapsedMilliseconds}ms, browser exited={browser.HasExited}");
+            Console.WriteLine($"STREAM {surface} local page ready in {launch.ElapsedMilliseconds}ms");
 
             SetWindowPos(host, Topmost, x, y, width, height, NoActivate | Show);
             SetForegroundWindow(host);
