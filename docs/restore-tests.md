@@ -72,6 +72,19 @@ The [first comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/
 
 All 53 wrong first samples in the candidate matched a new source blended with an old brightened copy. In the repeat, six looked like an unadjusted window by gray alone. Neither early repaint strategy passed both comparisons. Both cost about one additional refresh interval on this virtual desktop. A zero in the log's `wrong-after-flush` field means no further wrong reading started after a second worker finished its composition wait. That worker can start late. These samples cannot count the physical frames a user would see.
 
+### Repainting immediately after showing a retained layer
+
+The [first show-time comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53103503372) left the original source binding intact. Each test build requested one additional paint after the host became visible. The order was reversed for the second pass. Protected timings came from the independent observer. Pixel timings include reading back the marked stripe on a virtual desktop.
+
+| Request | Wrong initial color at 125% | Through DWM, median in each order | First correct stripe, median in each order |
+| --- | ---: | ---: | ---: |
+| No additional paint | 29/60 | 31.78 / 31.85 ms | 109.14 / 108.97 ms |
+| Invalidate immediately | 1/60 | 47.24 / 47.25 ms | 127.06 / 126.78 ms |
+| Redraw synchronously | 3/60 | 47.14 / 47.27 ms | 127.04 / 127.14 ms |
+| Queue one background invalidation | 0/60 | 47.22 / 47.12 ms | 127.06 / 125.23 ms |
+
+The queued variant passed the color checks on this machine. It also added about 15 ms to the median protected composition wait. Independent timing from visible target to aligned layer stayed close to 2.2 ms with all four paths. An aligned layer can still contain an earlier image.
+
 ### How often to repaint
 
 The [repaint and resize trials](https://github.com/meow-at-me/window-dimmer/actions/runs/53090753265) tested a stationary window whose text and gray patches change. All five builds failed at least one color check.
@@ -133,6 +146,8 @@ The [repeat with verified pointer positioning](https://github.com/meow-at-me/win
 
 Both runs retained focus and also passed the rapid wheel bursts. A slow first syllable occurred without an active effect. The test cannot separate editor initialization from other first-use costs. It injects complete Unicode syllables. It does not exercise Korean IME composition or physical keys.
 
+A [separate repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53104024660) again delivered all 320 syllables during restores, with a maximum of 6.28 ms in that phase. Each of its three VMs reported a single loaded keyboard layout. None had an active or loaded Korean layout. The initial Korean character without an active layer took 68.85–70.52 ms.
+
 ### Rapid slider changes
 
 The [first WebView2 run](https://github.com/meow-at-me/window-dimmer/actions/runs/53101455522) exposed a lost adjustment. From 100%, two right arrows 12 ms apart generated 105% and 105%. The second key used a value that had already fallen behind the user's input. Five of seven sequences ended with an incorrect command list or level. The test dispatches keyboard events inside the actual panel, independently of the global shortcut hook.
@@ -191,6 +206,34 @@ The [repeat after integrating the slider fix](https://github.com/meow-at-me/wind
 | 0.1.2 | 12.2 MiB | 107.1 MiB | 92.8 MiB | 24.3 MiB | 1,321 ms | 72 ms |
 | d726ddd | 11.9 MiB | 95.3 MiB | 98.4 MiB | 24.2 MiB | 1,391 ms | 73 ms |
 
+### Two adjusted windows with the panel hidden
+
+The [first comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53103778358) used two synthetic windows with text, one at 50% and one at 125%. The [repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53104078152) verified the foreground, window identity, layer class, bounds, opacity, direction and capture protection after every 5% adjustment. Each machine ran both packages. VM A ran 0.1.2 first, VM B ran the candidate first. The following readings are from the repeat and include all WebView2 child processes.
+
+| VM and build | Tray, no panel yet | Two adjusted, no panel yet | Panel open | Hidden 3 s | Hidden 50 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A, 0.1.2 first | 12.3 MiB | 14.5 MiB | 114.5 MiB | 103.4 MiB | 31.7 MiB |
+| A, candidate second | 11.9 MiB | 13.9 MiB | 99.6 MiB | 99.6 MiB | 26.3 MiB |
+| B, candidate first | 11.9 MiB | 13.1 MiB | 108.4 MiB | 109.2 MiB | 36.3 MiB |
+| B, 0.1.2 second | 12.3 MiB | 14.2 MiB | 105.3 MiB | 93.3 MiB | 26.4 MiB |
+
+The candidate used 0.6–1.1 MiB less in the two-window scenario before opening the panel. The first package to open the panel on each machine used more memory after closing it. Both packages dropped from seven processes to one between the two hidden samples. The first package also took 7,395 ms on A and 10,932 ms on B to report both enabled sliders at their correct levels. The second took 765 and 1,013 ms, respectively. These times start at the tray activation signal and include UI Automation and 40 ms polling. A quick reopen took 68–91 ms across the four trials. After 50 seconds hidden, reopening took 512–721 ms. Keep these measurements separate from cold process launch and the time to change a brightness level.
+
+### Where the first open stalled
+
+[Instrumented copies of both builds](https://github.com/meow-at-me/window-dimmer/actions/runs/53105122186) ran on separate new Windows VMs, with the 50% and 125% fixtures already active. Each machine ran its package twice. The host recorded timestamps in memory until exit. The controller column measures the asynchronous wait after the WebView2 controller request returned. The next two columns start at the host's tray activation callback. The final column comes from the external UI Automation observer, starting just before the signal.
+
+| Build and process | Await controller | WPF show returned | First panel state posted | Both sliders available |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1.2, first | 5,606 ms | 130 ms | 6,837 ms | 7,093 ms |
+| 0.1.2, second | 250 ms | 145 ms | 609 ms | 793 ms |
+| Candidate, first | 6,099 ms | 629 ms | 8,527 ms | 8,928 ms |
+| Candidate, second | 437 ms | 252 ms | 1,025 ms | 1,208 ms |
+
+Both builds spent several seconds awaiting the WebView2 controller on their first run. The candidate also spent 381 ms entering the WebView2 environment creation call before it showed the window. The older build made its first 401 ms environment request after showing the window. These observations locate delays in the application. They cannot isolate the effects of a new browser profile, virtualization and accessibility observation. A window becoming visible does not mean a slider is ready.
+
+### Panel alternatives
+
 | [Panel-only experiment](https://github.com/meow-at-me/window-dimmer/actions/runs/53089537357) | Open | Hidden 50 s | Reopen after 50 s | Quick reopen | EXE size |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | WebView2 | 96.4 MiB | 24.6 MiB | 747 ms | 79 ms | 167.67 MiB |
@@ -229,6 +272,8 @@ The [separate reveal test](https://github.com/meow-at-me/window-dimmer/actions/r
 
 The [gray foreground experiment](https://github.com/meow-at-me/window-dimmer/actions/runs/53101570052) changed the foreground gray from 0 to 64. In 59/60 reveals at 125%, the wrong color matched a blend with doubled foreground gray. In 60/60 with a black foreground, it matched a blend with black. Applying a [black transparency key](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes) just to brightening produced the same counts. This suggests foreground content can contribute to the first **local** sample, and rules out a fixed black brush as the sole explanation. The test used solid colors. It cannot establish the visibility of readable text or a leak to a meeting participant.
 
+The [paint trace](https://github.com/meow-at-me/window-dimmer/actions/runs/53102876089) recorded no background erase in the layer's parent from coverage through the first marked sample. The control still had 58 wrong first colors in 60 black-cover trials and 59 in 60 gray-cover trials. Clipping child windows or ignoring the parent's erase request left 58–60 errors per 60. Even suppressing all 558 observed periodic requests while covered produced 59/60 wrong first colors with black and 58/60 with gray. The test knew exactly when it had finished covering the source. A real application would also have to discover that interval.
+
 The [fixed exclusion test](https://github.com/meow-at-me/window-dimmer/actions/runs/53102775554) gave the test magnifier the exact foreground window handle through [MagSetWindowFilterList](https://learn.microsoft.com/en-us/windows/win32/api/magnification/nf-magnification-magsetwindowfilterlist). This filter selects what the local brightness effect can sample. It is independent of the capture exclusion on the layer.
 
 | First local color at 125% | Black cover, wrong | Gray cover, wrong |
@@ -238,6 +283,31 @@ The [fixed exclusion test](https://github.com/meow-at-me/window-dimmer/actions/r
 | Exclude the known cover after 90 ms of coverage | 0/30 | 0/30 |
 
 The cover stayed in place for another 100–132 ms after the source changed. This gives the magnifier time to refresh. The result does not establish that a real application can identify a changing set of covering windows quickly enough. No caller needs to modify a foreground app's capture settings.
+
+### Discovering foreground windows
+
+The [automatic filter comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53103651436) used two separate VMs with the same forward and reverse trials. One build looked for overlapping higher windows, the other included all visible higher windows before they moved across the target. Each tracked window reused two handle arrays. Both builds refused to install an incomplete filter. The source under test kept its own capture settings.
+
+| Wrong first sample at 125% | Black cover | Gray cover | Changed source on restore, both machines |
+| --- | ---: | ---: | ---: |
+| Unfiltered | 59/60 | 59/60 | 49/120 |
+| Overlapping windows | 0/60 | 0/60 | 44/120 |
+| All visible higher windows | 0/60 | 0/60 | 48/120 |
+
+The long reveal trials saw no incorrect colors in their 50% and 100% controls or in the protected capture readings. Both automatic policies failed changed-content restore. Their eight-second CPU samples varied enough that they do not support a claim of lower resource use.
+
+The [first short-cover trial](https://github.com/meow-at-me/window-dimmer/actions/runs/53103674895) and [repeat with source paint acknowledgment](https://github.com/meow-at-me/window-dimmer/actions/runs/53104015916) failed their timing checks. A new foreground window was created after each level became active. It could appear above the source, enter from the side, or move from behind it. The test targeted 2 or 75 ms between first observing an opaque stripe and asking for the reveal. The timings include verifying the stripe a second time.
+
+In a [third trial](https://github.com/meow-at-me/window-dimmer/actions/runs/53104780469) a separate worker owned the pixel reader throughout the transition so the controller could process events. The second observation alone took 33.44–93.54 ms in the short partial-cover tests at 125%. Only 1 of 64 met the 34 ms upper limit. Results below include late samples and cannot demonstrate reliable behavior at 2 ms. The measured hold is independent of physical screen refresh.
+
+| Wrong initial sample at 125% | Short hold requested | Medium hold requested |
+| --- | ---: | ---: |
+| Unfiltered | 9/48 | 15/48 |
+| Overlapping windows | 9/48 | 0/48 |
+| All visible higher windows | 5/48 | 0/48 |
+| Pre-register the new, still hidden cover | 12/48 | 14/48 |
+
+A previously displayed window and a newly created one gave different results even with the exact handle. Timing and window styles also differed. Treat this as an unresolved local artifact. No automatic filter or extra polling ships in the candidate.
 
 ## Measurement limits
 
@@ -331,6 +401,10 @@ gh workflow run windows.yml --ref perf/restore -f suite=compare -f benchmark=fal
 | `dynamic` | Compare unfiltered magnification with two temporary builds that discover higher windows. Repeat the long reveal, text, marked restore and CPU checks in reverse order. |
 | `quick` | Exercise short and partial cover transitions in four builds, including a control that knows the covering window. |
 | `pair` | Keep two windows adjusted to 50% and 125%. Measure the packaged host and its WebView2 children, then time both rows becoming available on first use and after hiding. |
+| `startup` | On independent desktops, trace the first and second tray activations of each build, separating WebView2 environment creation, controller creation, page readiness and delivery of the first state. |
+| `loading` | Apply 40 directed brightness steps while opening a panel. Compare environment creation before and after showing, plus a separate build that prepares it on background startup. |
+| `indicator` | Compare indicator pixel checksums across two themes and three scales. Test hide timing, focus, click-through, capture exclusion, resource lifetime and 10,000 updates. |
+| `heap` | Test .NET memory conservation at settings 0, 6 and 9 with two active windows, panel cycles, input bursts and restore timings. |
 | `sharing` | Check fresh synthetic color markers in Chrome window and monitor capture on separate Windows VMs. No media is saved or transmitted. Exit code 77 means the path could not be verified. |
 | `apps` | Chrome, Edge, a generated PDF, a local video stream, VS Code, Obsidian and installed Office applications. Missing applications print `SKIP`. No personal documents or accounts are used. |
 | `soak` | Two concurrent four-hour sessions on separate runners. One varies dimming and one varies brightening. Both track two windows, pause and resume, and monitor capture protection, handles, memory and graphics objects. |

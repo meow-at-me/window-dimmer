@@ -163,11 +163,11 @@ The tray panel uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.s
 
 ### Memory and startup
 
-The [restore and input experiments](docs/restore-tests.md) measure the delay after a minimized window returns, including early frames that can be missed by a check several hundred milliseconds later. Run interactive tests only on a separate desktop.
+On this branch, keeping two windows at 50% and 125% used about **13–14 MiB** of private working set before the panel had ever opened. Opening the panel raised the total to about **100–108 MiB**. With both windows still adjusted, it fell to **26–36 MiB** after the panel had been hidden for 50 seconds. These [two Windows VM measurements](docs/restore-tests.md#two-adjusted-windows-with-the-panel-hidden) include the app and its WebView2 children. They exclude Windows compositor memory and GPU surfaces.
 
 For the lightest start, enable **Launch at sign-in** and use the shortcuts. The app starts in the tray without loading the browser. For a manual tray-only start, run `.\WindowDimmer.exe --background` in PowerShell.
 
-Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open can take a moment. Your adjustments and shortcuts keep working throughout.
+Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open needs to start the browser again. On a fresh Windows test desktop the first panel took several seconds to become interactive. Your existing levels stay applied while the panel opens.
 
 The indicator uses a small native bitmap. Shortcuts and the indicator work without opening the panel. Windows loads code directly from the portable file to reduce private memory. The installer compresses the same EXE for download. See [memory and launch measurements](docs/verification.md) for results and limitations.
 
@@ -184,7 +184,7 @@ Set-Location window-dimmer
 .\build.ps1
 ```
 
-Find the EXE, MSI and checksums in `artifacts\release`. For a portable build only, run `.\build.ps1 -SkipInstaller`.
+These commands build the default branch. To reproduce the experiments, switch to `perf/restore` before building. Find the EXE, MSI and checksums in `artifacts\release`. For a portable build only, run `.\build.ps1 -SkipInstaller`. Run [interactive measurements](docs/restore-tests.md#reproduce-on-a-separate-desktop) on a separate test desktop.
 
 For development, build the embedded UI first.
 
