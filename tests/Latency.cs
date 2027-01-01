@@ -19,7 +19,7 @@ internal static partial class Program
         {
             if (message == 0x8005)
             {
-                gray = w == 96 ? 96 : 128;
+                gray = Math.Clamp((int)w, 64, 128);
                 InvalidateRect(hwnd, 0, false);
                 return 0;
             }

@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using Forms = System.Windows.Forms;
 using static WindowDimmer.Native;
 
 namespace WindowDimmer.Tests;
@@ -24,22 +27,35 @@ internal static partial class Program
         if (media == "PDF") WriteTestPdf(page);
         else if (media == "video")
             File.WriteAllText(page, $$"""
-                <!doctype html><title>Loading video</title><video autoplay muted playsinline></video>
+                <!doctype html><title>{{marker}} loading</title><video autoplay muted playsinline></video>
                 <script>
                 const c = document.createElement('canvas'), v = document.querySelector('video')
                 c.width = 480; c.height = 240
                 const g = c.getContext('2d')
                 v.srcObject = c.captureStream(30)
-                let n = 0
+                let n = 0, callbacks = 0, presented = 0, submittedAt = 0, mediaMs = 0, stalls = 0
                 setInterval(() => {
                   g.fillStyle = '#767676'; g.fillRect(0, 0, 480, 240)
                   g.fillStyle = '#fff'; g.font = '22px sans-serif'; g.fillText('Sample frame ' + n++, 50, 90)
                 }, 33)
                 function sample(_, frame) {
-                  if (frame.presentedFrames >= 10) document.title = '{{marker}} ' + frame.presentedFrames
+                  const stamp = Math.round(performance.timeOrigin + frame.presentationTime)
+                  if (submittedAt && stamp - submittedAt >= 650) stalls++
+                  submittedAt = stamp
+                  callbacks++
+                  presented = frame.presentedFrames
+                  mediaMs = Math.round(frame.mediaTime * 1000)
                   v.requestVideoFrameCallback(sample)
                 }
                 v.requestVideoFrameCallback(sample)
+                // A live page can still report a stopped video. Title delivery
+                // alone cannot count as a new submission to the compositor.
+                setInterval(() => {
+                  const q = v.getVideoPlaybackQuality()
+                  document.title = '{{marker}}|' + [Date.now(), n, callbacks, presented, submittedAt,
+                    mediaMs, q.totalVideoFrames, q.droppedVideoFrames, +document.hidden,
+                    +v.paused, v.readyState, stalls].join('|') + '|'
+                }, 50)
                 </script>
                 """);
         else File.WriteAllText(page, $"<!doctype html><title>{marker}</title><h1>Window Dimmer</h1><p>Testing {name}</p>");
@@ -96,6 +112,7 @@ internal static partial class Program
             }
             Check(PointerHitsTarget(), name + " reference point visible");
             using var controller = new Brightness();
+            if (media == "video") VideoProgress(controller, target, marker);
             controller.Set(target, 55);
             Pump(500);
             var shade = controller.Overlay(target);
@@ -107,18 +124,6 @@ internal static partial class Program
             Pump(400);
             CheckLayer(controller.Overlay(target), 125, name + " brightening");
             Check(PointerHitsTarget(), name + " pointer passes through brightening layer");
-            if (media == "video")
-            {
-                string Title()
-                {
-                    var title = new StringBuilder(256);
-                    GetWindowText(target.Hwnd, title, title.Capacity);
-                    return title.ToString();
-                }
-                var beforeFrame = Title();
-                Pump(650);
-                Check(beforeFrame.Contains(marker) && Title() != beforeFrame, "video continues to present frames while brightened");
-            }
             Console.WriteLine($"TEST {name} restore");
             RestoreTrials(controller, target, 4);
             controller.Set(target, 55);
@@ -155,6 +160,106 @@ internal static partial class Program
             WaitForTestApp(browser);
             RemoveProfile(folder);
         }
+    }
+
+    private readonly record struct VideoSample(long At, long Drawn, long Callbacks, long Presented,
+        long SubmittedAt, long MediaMs, long Total, long Dropped, long Hidden, long Paused, long Ready, long Stalls);
+
+    private static void VideoProgress(Brightness controller, Target target, string marker)
+    {
+        const int budget = 650;
+        var title = new StringBuilder(512);
+        string prefix = marker + "|";
+        VideoSample Read()
+        {
+            title.Clear();
+            GetWindowText(target.Hwnd, title, title.Capacity);
+            string text = title.ToString();
+            int start = text.IndexOf(prefix, StringComparison.Ordinal);
+            if (start < 0) return default;
+            var fields = text[(start + prefix.Length)..].Split('|');
+            Span<long> a = stackalloc long[12];
+            if (fields.Length <= a.Length) return default;
+            for (int i = 0; i < a.Length; i++)
+                if (!long.TryParse(fields[i], out a[i])) return default;
+            return new(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11]);
+        }
+
+        // The marker is visible even before playback, so the initially hidden
+        // browser can be shown without first needing a video frame.
+        var warm = Stopwatch.StartNew();
+        VideoSample sample;
+        do
+        {
+            Pump(40);
+            sample = Read();
+        } while ((sample.Presented < 10 || sample.Hidden != 0 || sample.Paused != 0) &&
+                 warm.Elapsed.TotalSeconds < 10);
+        Check(sample.Presented >= 10 && sample.Hidden == 0 && sample.Paused == 0,
+            $"visible canvas video ready, draws={sample.Drawn} callbacks={sample.Callbacks} " +
+            $"hidden={sample.Hidden} paused={sample.Paused} readyState={sample.Ready}");
+
+        var failures = new List<string>();
+        long initialStalls = sample.Stalls;
+        long maxStalls = initialStalls;
+        void Observe(int level, string phase)
+        {
+            if (level == 100) Check(controller.Overlay(target) == 0, "unadjusted video control");
+            else CheckLayer(controller.Overlay(target), level, $"video at {level}%");
+
+            var before = Read();
+            var last = before;
+            int reports = 0;
+            bool hidden = before.Hidden != 0, paused = before.Paused != 0;
+            double firstMs = -1;
+            // Both clocks are local to this VM. Reject title updates carrying a
+            // pre-transition frame, even when delivered inside the sample window.
+            long begin = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < budget)
+            {
+                Forms.Application.DoEvents();
+                var next = Read();
+                double elapsed = clock.Elapsed.TotalMilliseconds;
+                if (elapsed > budget) break;
+                if (next.At >= begin && next.At > last.At)
+                {
+                    last = next;
+                    reports++;
+                    maxStalls = Math.Max(maxStalls, next.Stalls);
+                    hidden |= next.Hidden != 0;
+                    paused |= next.Paused != 0;
+                    if (firstMs < 0 && next.SubmittedAt >= begin && next.SubmittedAt <= begin + budget &&
+                        next.Presented > before.Presented && next.Callbacks > before.Callbacks &&
+                        next.MediaMs > before.MediaMs) firstMs = elapsed;
+                }
+                Thread.Sleep(5);
+            }
+            string status = before.At == 0 || reports == 0 ? "missing-telemetry" :
+                hidden ? "hidden" : paused ? "paused" :
+                last.Drawn <= before.Drawn ? "canvas-stalled" :
+                last.Callbacks == before.Callbacks && last.Total > before.Total ? "frames-without-callback" :
+                firstMs < 0 ? "no-fresh-video-frame" : "progress";
+            Console.WriteLine($"VIDEO {level}% {phase} window={budget}ms reports={reports} " +
+                $"draws={last.Drawn - before.Drawn} callbacks={last.Callbacks - before.Callbacks} " +
+                $"presented={last.Presented - before.Presented} mediaDelta={last.MediaMs - before.MediaMs}ms " +
+                $"total={last.Total - before.Total} dropped={last.Dropped - before.Dropped} " +
+                $"firstObserved={firstMs:F1}ms hidden={hidden} paused={paused} readyState={last.Ready} " +
+                $"stallsSinceWarmup={maxStalls - initialStalls} status={status}");
+            if (status != "progress") failures.Add($"{level}% {phase} {status}");
+        }
+        foreach (int level in new[] { 100, 50, 125, 100 })
+        {
+            var clock = Stopwatch.StartNew();
+            controller.Set(target, level);
+            Console.WriteLine($"VIDEO apply={level}% elapsed={clock.Elapsed.TotalMilliseconds:F1}ms");
+            Observe(level, "initial");
+            Observe(level, "steady");
+        }
+        // Keep the final unadjusted control even after a stall. Later recovery
+        // can diagnose a regression but cannot turn a missed deadline into a pass.
+        if (maxStalls > initialStalls) failures.Add("inter-frame gap >= 650ms");
+        Check(failures.Count == 0, "video progress at 100/50/125/100% within 650ms " + string.Join(", ", failures));
     }
 
     private static void WriteTestPdf(string path)

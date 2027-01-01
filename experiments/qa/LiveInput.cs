@@ -168,13 +168,34 @@ internal static partial class Program
                 return layers == (level == 100 ? 0 : 1) && indicators == 1;
             }
 
+            // The singleton event is created before App.Configure() registers
+            // shortcuts. A hidden, protected magnifier is prepared on idle after
+            // registration. Detect it from the outside without claiming a key.
+            bool Prepared()
+            {
+                if (!Running()) return false;
+                bool prepared = false;
+                EnumWindows((h, _) =>
+                {
+                    GetWindowThreadProcessId(h, out var pid);
+                    if (pid != app.Id || ClassOf(h) != "WindowDimmer.Shade" ||
+                        FindWindowEx(h, 0, "Magnifier", null) == 0 ||
+                        !GetWindowDisplayAffinity(h, out var affinity) || affinity != ExcludeFromCapture)
+                        return true;
+                    prepared = true;
+                    return false;
+                }, 0);
+                return prepared;
+            }
             Type(36);
-            Until(() => Running() && app.WaitForInputIdle(25), "Waiting for background launch", 20000);
+            Until(Prepared, "Waiting for background registration and protected layer", 20000);
+            Check(true, "registered background instance ready");
             VerifyText();
             const int ctrl = 0x11, alt = 0x12, shift = 0x10;
             const int pageUp = 0x21, pageDown = 0x22, home = 0x24;
             void Step(int key, int level)
             {
+                Console.WriteLine($"LIVE shortcut {key} to {level}%");
                 // Each chord is self-contained in a single call, including key-up.
                 if (key is 120 or -120)
                 {

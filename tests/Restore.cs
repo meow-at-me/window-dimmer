@@ -12,6 +12,8 @@ internal static partial class Program
 {
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window, int command);
 
+    private static void WaitForComposition() => Marshal.ThrowExceptionForHR(DwmFlush());
+
     private static void RequestShow(nint hwnd, int command)
     {
         // A taskbar click does not synchronously block the controller thread.
@@ -55,7 +57,7 @@ internal static partial class Program
                 RequestShow(hwnd, 6);
                 SpinUntil(() => IsIconic(hwnd) && !IsWindowVisible(layer), "minimize");
                 hide.Add(clock.Elapsed.TotalMilliseconds);
-                DwmFlush();
+                WaitForComposition();
                 clock.Restart();
                 RequestShow(hwnd, 4);
                 SpinUntil(() => IsWindowVisible(hwnd) && !IsIconic(hwnd), "unminimize");
@@ -69,7 +71,7 @@ internal static partial class Program
                     !GetWindowDisplayAffinity(layer, out var affinity) || affinity != ExcludeFromCapture)
                     throw new InvalidOperationException("Lost layer identity, level or exclusion");
                 Forms.Application.DoEvents();
-                DwmFlush();
+                WaitForComposition();
                 composed.Add(clock.Elapsed.TotalMilliseconds);
             }
             Report($"hide {level}%", hide);
@@ -109,15 +111,26 @@ internal static partial class Program
             Pump(150);
             int original = Pixel();
             int early = 0;
-            Check(original is > 90 and < 170,
+            Check(Math.Abs(original - 128) <= 2,
                 $"probe reference {original} with markers {GetPixel(dst, 9, 0) & 255}/{GetPixel(dst, 17, 0) & 255}");
+            // Keep the same sequence in every build. Each transition is large
+            // enough to expose a blend with the previous texture at 125%.
+            int[] colors = [64, 112, 80, 128, 96, 64, 128, 80, 112, 64,
+                            96, 128, 64, 112, 80, 128, 96, 64, 128, 80,
+                            112, 64, 96, 128, 80, 112, 64, 128, 80, 128];
+            foreach (int color in new[] { 64, 80, 96, 112, 128 })
+            {
+                SendMessage(hwnd, 0x8005, color, 0);
+                Pump(85);
+                Check(Math.Abs(Pixel() - color) <= 2, $"probe calibrated {color}");
+            }
             foreach (int level in new[] { 50, 125 })
             {
                 controller.Set(target, level);
                 Pump(300);
                 int expected = Pixel();
                 Check(Math.Abs(expected - original * level / 100d) < 5, $"probe level {level}% = {expected}");
-                int earlyOriginal = 0, earlyOther = 0, missed = 0;
+                int earlyOriginal = 0, earlyOther = 0, missed = 0, reverted = 0, disappeared = 0;
                 List<double> times = [], gaps = [];
                 var unexpected = new Dictionary<string, int>();
                 for (int i = 0; i < 60; i++)
@@ -128,28 +141,49 @@ internal static partial class Program
                     if (Pixel() != -1) throw new InvalidOperationException("Fixture still visible after minimize");
                     // The final 30 trials repaint a different gray on restore.
                     // A magnifier replaying its previous texture will miss this target.
-                    int sample = i >= 30 && i % 2 == 0 ? 96 : original;
+                    int sample = i < 30 ? 128 : colors[i - 30];
                     if (i >= 30) SendMessage(hwnd, 0x8005, sample, 0);
                     int adjusted = (int)Math.Round(sample * level / 100d);
                     using var ready = new ManualResetEventSlim();
                     using var start = new ManualResetEventSlim();
                     int first = -1;
                     double delay = -1, firstAt = -1;
+                    bool lost = false, relapse = false, observed = false;
                     var watch = new Stopwatch();
                     var reader = System.Threading.Tasks.Task.Run(() =>
                     {
                         ready.Set();
                         start.Wait();
+                        int tail = 0;
                         while (watch.ElapsedMilliseconds < 1500)
                         {
                             int value = Pixel();
-                            if (value < 0) continue;
+                            if (value < 0)
+                            {
+                                if (first >= 0) lost = true;
+                                continue;
+                            }
                             if (first < 0)
                             {
                                 first = value;
                                 firstAt = watch.Elapsed.TotalMilliseconds;
                             }
-                            if (Math.Abs(value - adjusted) <= 4) { delay = watch.Elapsed.TotalMilliseconds; break; }
+                            bool correct = Math.Abs(value - adjusted) <= 4;
+                            if (delay < 0)
+                            {
+                                if (!correct) continue;
+                                delay = watch.Elapsed.TotalMilliseconds;
+                            }
+                            else
+                            {
+                                if (!correct) relapse = true;
+                                if (++tail >= 3 && watch.Elapsed.TotalMilliseconds - delay >= 50)
+                                {
+                                    observed = true;
+                                    break;
+                                }
+                            }
+                            WaitForComposition();
                         }
                     });
                     ready.Wait();
@@ -158,7 +192,9 @@ internal static partial class Program
                     RequestShow(hwnd, 4);
                     SpinUntil(() => reader.IsCompleted, "restore pixel");
                     reader.GetAwaiter().GetResult();
-                    if (delay < 0)
+                    if (lost) disappeared++;
+                    if (relapse) reverted++;
+                    if (!observed)
                         missed++;
                     else
                     {
@@ -175,7 +211,7 @@ internal static partial class Program
                     Pump(16);
                     if (i % 30 != 29) continue;
                     string series = i < 30 ? "unchanged" : "changed";
-                    Console.WriteLine($"PROBE {level}% {series} original-first={earlyOriginal} other-first={earlyOther} inconclusive={missed} of 30");
+                    Console.WriteLine($"PROBE {level}% {series} original-first={earlyOriginal} other-first={earlyOther} reverted={reverted} lost-marker={disappeared} inconclusive={missed} of 30");
                     if (times.Count > 0)
                     {
                         Report($"restore to adjusted pixel {level}% {series}", times);
@@ -183,15 +219,15 @@ internal static partial class Program
                     }
                     foreach (var pair in unexpected) Console.WriteLine($"COLOR {pair.Key} count={pair.Value}");
                     Check(missed == 0, "all first-pixel samples distinguishable");
-                    early += earlyOriginal + earlyOther;
-                    earlyOriginal = earlyOther = missed = 0;
+                    early += earlyOriginal + earlyOther + reverted + disappeared;
+                    earlyOriginal = earlyOther = missed = reverted = disappeared = 0;
                     times.Clear();
                     gaps.Clear();
                     unexpected.Clear();
                 }
                 controller.Reset();
             }
-            if (strict) Check(early == 0, "no early original or stale colors in release candidate");
+            if (strict) Check(early == 0, "no early original, stale color, regression or lost marker");
         }
         finally { graphics.ReleaseHdc(dst); }
     }
