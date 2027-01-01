@@ -46,6 +46,7 @@ internal static partial class Program
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     private struct CaptureClick
     {
+        [FieldOffset(8)] public int Dx;
         [FieldOffset(20)] public uint MouseFlags;
     }
 
@@ -108,6 +109,7 @@ internal static partial class Program
         marks.Show();
         if (!SetWindowPos(marks.Handle, Topmost, screen.Left + 32, screen.Top + 110, 320, 176, NoActivate))
             throw new CaptureUnavailable("source could not be positioned");
+        Forms.Cursor.Position = new System.Drawing.Point(screen.Left + 60, screen.Top + 150);
         Pump(150);
         var area = Frame(marks.Handle);
         var target = new Target(marks.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(marks.Handle, out _));
@@ -189,12 +191,18 @@ internal static partial class Program
                 throw new CaptureUnavailable("focused local button or unobstructed markers unavailable");
             Pump(650);
             var rect = Frame(host);
-            Forms.Cursor.Position = new System.Drawing.Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
-            Pump(160);
-            Forms.Cursor.Position = new System.Drawing.Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2 + 10);
-            if (!Wait(() => Read(host) is ["hover", ..], 3000) ||
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                Forms.Cursor.Position = new System.Drawing.Point(rect.Left + rect.Width / 2 + attempt * 8, rect.Top + rect.Height / 2);
+                Pump(100);
+                if (GetForegroundWindow() != host || !GetCursorPos(out var here) ||
+                    GetAncestor(WindowFromPoint(here), 2) != host) break;
+                StartCaptureClick(1, [new() { MouseFlags = 1, Dx = 3 }], Marshal.SizeOf<CaptureClick>());
+                if (Wait(() => Read(host) is ["hover", ..], 800)) break;
+            }
+            if (Read(host) is not ["hover", ..] ||
                 !Uncovered() || !GetCursorPos(out var p) || GetAncestor(WindowFromPoint(p), 2) != host ||
-                GetForegroundWindow() != host || Read(host) is not ["hover", ..])
+                GetForegroundWindow() != host)
             {
                 GetCursorPos(out var point);
                 var hit = WindowFromPoint(point);
