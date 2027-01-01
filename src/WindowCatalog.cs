@@ -16,7 +16,7 @@ internal sealed record WindowItem(Target Target, string Title, string App, strin
 
 internal static class WindowCatalog
 {
-    [ThreadStatic] private static StringBuilder? _className;
+    [ThreadStatic] private static char[]? _className;
     private static readonly HashSet<string> Ignored = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "#32768",
@@ -33,14 +33,20 @@ internal static class WindowCatalog
 
         int ex = ExStyle(hwnd);
         if ((ex & ExNoActivate) != 0 || GetWindowTextLength(hwnd) == 0 || Cloaked(hwnd)) return default;
-        var className = _className ??= new StringBuilder(256);
-        if (GetClassName(hwnd, className, className.Capacity) == 0) return default;
-        string name = className.ToString();
-        if (Ignored.Contains(name)) return default;
-        // Some independent messenger chat windows use the tool window style.
-        if ((ex & (ExToolWindow | ExAppWindow)) == ExToolWindow &&
-            !name.StartsWith("EVA_", StringComparison.Ordinal)) return default;
+        // The mouse hook also sees partial wheel steps. Inspect just the
+        // returned characters without creating a class name string per packet.
+        var buffer = _className ??= new char[256];
+        int length = GetClassName(hwnd, buffer, buffer.Length);
+        if (length == 0 || !AcceptsClass(buffer.AsSpan(0, length), ex)) return default;
         return new Target(hwnd, pid, tid);
+    }
+
+    internal static bool AcceptsClass(ReadOnlySpan<char> name, int ex)
+    {
+        if (Ignored.GetAlternateLookup<ReadOnlySpan<char>>().Contains(name)) return false;
+        // Some independent messenger chat windows use the tool window style.
+        return (ex & (ExToolWindow | ExAppWindow)) != ExToolWindow ||
+            name.StartsWith("EVA_", StringComparison.Ordinal);
     }
 
     public static List<WindowItem> List() => List([]);

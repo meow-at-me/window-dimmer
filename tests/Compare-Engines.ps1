@@ -183,9 +183,10 @@ function New-RendererBuild([string] $variant) {
         if ($variant -ne 'combined') { Set-IndicatorTrial -Base $base -Variant $variant }
     }
     if ($IdleCost -and $variant -eq 'baseline') {
-        foreach ($file in 'Brightness.cs','DimmerPanel.cs','Shortcuts.cs') {
+        foreach ($file in 'Brightness.cs','DimmerPanel.cs','Shortcuts.cs','WindowCatalog.cs') {
             Copy-Item "previous/src/$file" "$base/src/" -Force
         }
+        Copy-Item previous/tests/Edges.cs "$base/tests/" -Force
     }
     if ($NativeClock -or $MultiClock -or $IdleCost) {
         $fixture = if ($MultiClock) { 'MultiClock' } elseif ($IdleCost) { 'IdleCost' } else { 'RedrawCost' }

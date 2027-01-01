@@ -78,6 +78,7 @@ internal static class Native
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, nint state);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(nint window, StringBuilder text, int count);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(nint window, [Out] char[] text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(nint window, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(nint window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(nint window, out Rect rect);

@@ -41,6 +41,13 @@ internal static partial class Program
         Expect(t.Alive && !new Target(t.Hwnd, t.Pid + 1, t.ThreadId).Alive, "reused handle with different PID");
         Expect(!new Target(t.Hwnd, t.Pid, t.ThreadId + 1).Alive, "reused handle with different thread");
         Expect(WindowCatalog.Identify(t.Hwnd) == default, "exclude own windows");
+        Expect(!WindowCatalog.AcceptsClass("sHeLl_TrAyWnD", 0) &&
+            !WindowCatalog.AcceptsClass("ProgmanXYZ".AsSpan(0, 7), ExAppWindow) &&
+            WindowCatalog.AcceptsClass("ProgmanXYZ", 0), "class filter uses only the returned characters and ignores case");
+        Expect(WindowCatalog.AcceptsClass("EVA_Chat", ExToolWindow) &&
+            !WindowCatalog.AcceptsClass("eva_Chat", ExToolWindow) &&
+            !WindowCatalog.AcceptsClass("Tool", ExToolWindow) &&
+            WindowCatalog.AcceptsClass("Tool", ExToolWindow | ExAppWindow), "tool window and chat class rules");
         brightness.Set(t, -1);
         Expect(brightness.Level(t) == 10, "lower limit");
         nint handle = brightness.Overlay(t);
