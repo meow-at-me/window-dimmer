@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using System.Windows.Threading;
 
 namespace WindowDimmer;
@@ -33,6 +36,27 @@ internal sealed partial class Brightness
 
 internal sealed class WorkerBrightness : IPanelBrightness
 {
+    // The UI needs a wakeup, not a new DispatcherOperation for every edit.
+    // Keep all state in the two buffers. The message carries no data or commands.
+    private sealed class Notifications(WorkerBrightness worker) : NativeWindow
+    {
+        private const int Ready = 0x8001; // WM_APP + 1
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern bool PostMessageW(nint hwnd, int msg, nuint wParam, nint lParam);
+
+        internal bool Post()
+        {
+            nint hwnd = Handle;
+            return hwnd != 0 && PostMessageW(hwnd, Ready, 0, 0);
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == Ready) worker.Deliver();
+            else base.WndProc(ref message);
+        }
+    }
+
     private sealed class State
     {
         internal readonly Dictionary<Target, int> Levels = new();
@@ -44,6 +68,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     private readonly Dispatcher _owner;
     private readonly Thread _thread;
+    private readonly Notifications _notifications;
     private readonly Action _deliver;
     private volatile bool _stopping;
 
@@ -64,6 +89,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
     internal WorkerBrightness()
     {
         _deliver = Deliver;
+        _notifications = new Notifications(this);
         var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
         _thread = new Thread(() =>
         {
@@ -80,6 +106,8 @@ internal sealed class WorkerBrightness : IPanelBrightness
             _engine.Changed += Publish;
             _engine.Error += OnError;
         }, DispatcherPriority.Normal, CancellationToken.None, Timeout);
+        try { _notifications.CreateHandle(new CreateParams { Parent = -3 }); } // HWND_MESSAGE
+        catch (Win32Exception) { /* Keep dispatcher delivery if the UI cannot create the window. */ }
     }
 
     public event Action? Changed;
@@ -178,7 +206,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
             if (_pending) return;
             _pending = true;
         }
-        _ui.BeginInvoke(DispatcherPriority.Normal, _deliver);
+        if (!_notifications.Post()) _ui.BeginInvoke(DispatcherPriority.Normal, _deliver);
     }
 
     private void Deliver()
@@ -187,6 +215,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
         string? first, transition;
         lock (_gate)
         {
+            if (!_pending) return;
             TakeLatest();
             _pending = false;
             first = _firstError;
@@ -223,8 +252,15 @@ internal sealed class WorkerBrightness : IPanelBrightness
         }
         finally
         {
-            _owner.BeginInvokeShutdown(DispatcherPriority.Send);
-            if (!_thread.Join(Timeout)) throw new TimeoutException("Layer dispatcher failed to stop.");
+            try
+            {
+                _owner.BeginInvokeShutdown(DispatcherPriority.Send);
+                if (!_thread.Join(Timeout)) throw new TimeoutException("Layer dispatcher failed to stop.");
+            }
+            finally
+            {
+                if (_notifications.Handle != 0) _notifications.DestroyHandle();
+            }
         }
     }
 }
