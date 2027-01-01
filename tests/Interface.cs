@@ -309,7 +309,7 @@ internal static partial class Program
             foreach (var theme in new[] { Appearance.Light, Appearance.Dark })
             {
                 popup.Prepare(theme);
-                using var bitmap = LevelPopup.Render(100, theme == Appearance.Dark, 1);
+                var bitmap = popup.Render(100, theme == Appearance.Dark, 1);
                 int background = bitmap.GetPixel(6, 28).A;
                 int text = 0;
                 for (int y = 10; y < 46; y++)
@@ -317,6 +317,11 @@ internal static partial class Program
                     text = Math.Max(text, (int)bitmap.GetPixel(x, y).A);
                 Check(background is >= 228 and <= 231 && text == 255 && !popup.IsVisible,
                     $"{theme} popup background alpha {background}, opaque percentage alpha {text}");
+                var shorter = popup.Render(10, theme == Appearance.Dark, 1);
+                Check(ReferenceEquals(bitmap, shorter) && shorter.GetPixel(90, 28) != shorter.GetPixel(48, 28),
+                    "reuse one bitmap and erase the old bar");
+                Check(popup.Render(50, theme == Appearance.Dark, 2).Width == 404, "rebuild canvas at double DPI");
+                popup.Dismiss();
             }
         }
         finally { popup.Close(); }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 using static WindowDimmer.Native;
 
@@ -15,6 +16,99 @@ internal static partial class Program
         Console.WriteLine($"RESOURCES {phase} commit={p.PrivateMemorySize64 / 1048576d:F1} MiB " +
             $"handles={p.HandleCount} GDI={GetGuiResources(p.Handle, 0)} USER={GetGuiResources(p.Handle, 1)} " +
             $"managed={GC.GetTotalMemory(false) / 1048576d:F1} MiB");
+    }
+
+    // Leave the dispatcher asleep between real messages. The ordinary test
+    // pump wakes up every 4 ms and would distort the idle CPU measurements.
+    private static void DispatchFor(TimeSpan duration)
+    {
+        var frame = new DispatcherFrame();
+        var end = new DispatcherTimer { Interval = duration };
+        end.Tick += (_, _) => { end.Stop(); frame.Continue = false; };
+        end.Start();
+        Dispatcher.PushFrame(frame);
+    }
+
+    private static void Power()
+    {
+        using var controller = new Brightness();
+        using var fixture = new Sample(120, 80, "Idle CPU");
+        using var p = Process.GetCurrentProcess();
+        var target = new Target(fixture.Handle, (uint)p.Id, GetWindowThreadProcessId(fixture.Handle, out _));
+        controller.Prepare();
+        void Measure(string state)
+        {
+            Pump(250);
+            p.Refresh();
+            var cpu = p.TotalProcessorTime;
+            long bytes = GC.GetTotalAllocatedBytes(true);
+            var start = Stopwatch.StartNew();
+            DispatchFor(TimeSpan.FromSeconds(8));
+            double seconds = start.Elapsed.TotalSeconds;
+            p.Refresh();
+            var delta = (p.TotalProcessorTime - cpu).TotalMilliseconds;
+            Console.WriteLine($"CPU {state} cpu={delta:F1} ms over {seconds:F2} s one-core={delta / seconds / 10:F2}% allocated={GC.GetTotalAllocatedBytes(true) - bytes} bytes");
+        }
+        Measure("ready");
+        controller.Set(target, 50);
+        Measure("dim");
+        controller.Set(target, 125);
+        Check(controller.Level(target) == 125, "power fixture boosted");
+        Measure("boost");
+        ShowWindow(target.Hwnd, 6);
+        controller.Refresh();
+        Check(!IsWindowVisible(controller.Overlay(target)), "power fixture minimized");
+        Measure("minimized");
+        ShowWindow(target.Hwnd, 4);
+        controller.SetPaused(true);
+        Measure("paused");
+        controller.Reset();
+        Measure("reset");
+    }
+
+    private static void Soak(bool boost)
+    {
+        int minutes = int.TryParse(Environment.GetEnvironmentVariable("DIMMER_TEST_MINUTES"), out int requested)
+            ? Math.Clamp(requested, 1, 480) : 480;
+        using var p = Process.GetCurrentProcess();
+        using var controller = new Brightness();
+        using var a = new Sample(70, 80, "Long session A");
+        using var b = new Sample(360, 80, "Long session B");
+        var first = new Target(a.Handle, (uint)p.Id, GetWindowThreadProcessId(a.Handle, out _));
+        var second = new Target(b.Handle, (uint)p.Id, GetWindowThreadProcessId(b.Handle, out _));
+        controller.Prepare();
+        controller.Set(first, boost ? 125 : 50);
+        controller.Set(second, 75);
+        Pump(500);
+        var initial = controller.Overlay(first);
+        var timer = Stopwatch.StartNew();
+        int cycles = 0;
+        long gdi = GetGuiResources(p.Handle, 0), user = GetGuiResources(p.Handle, 1);
+        Resources("start");
+        while (timer.Elapsed < TimeSpan.FromMinutes(minutes))
+        {
+            DispatchFor(TimeSpan.FromSeconds(10));
+            cycles++;
+            controller.Set(first, (boost ? 125 : 50) + cycles % 2 * 5);
+            if (cycles % 6 == 0)
+            {
+                controller.SetPaused(true);
+                DispatchFor(TimeSpan.FromSeconds(1));
+                controller.SetPaused(false);
+            }
+            if (controller.Count != 2 || controller.Overlay(first) != initial || !IsWindowVisible(initial) ||
+                !GetWindowDisplayAffinity(initial, out var value) || value != ExcludeFromCapture ||
+                controller.Level(second) != 75 || controller.Warning.Length != 0)
+                throw new InvalidOperationException("Long session lost a layer or its capture exclusion");
+            if (cycles == 1 || cycles % 30 == 0)
+            {
+                Resources($"minute {timer.Elapsed.TotalMinutes:F1}");
+                if (GetGuiResources(p.Handle, 0) > gdi + 20 || GetGuiResources(p.Handle, 1) > user + 20)
+                    throw new InvalidOperationException("Native resource growth");
+            }
+        }
+        Resources("finish");
+        Check(timer.Elapsed.TotalMinutes >= minutes, $"{minutes} minutes, {cycles} cycles, boost={boost}");
     }
 
     private static void Stress(Brightness controller, Target target, Point point)

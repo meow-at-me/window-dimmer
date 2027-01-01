@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, stress, apps]
+        options: [checks, compare, stress, apps, soak]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -105,7 +105,11 @@ jobs:
   experiments:
     if: inputs.suite != 'checks'
     runs-on: windows-2025
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]' || '["normal"]') }}
+    timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -133,11 +137,13 @@ jobs:
       - name: Same harness on 0.1.2 and candidate
         if: inputs.suite == 'compare'
         run: |
-          Copy-Item tests/*.cs previous/tests -Force
+          foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stress.cs') {
+            Copy-Item tests/$file previous/tests -Force
+          }
           Copy-Item ui/dist previous/ui/dist -Recurse
           dotnet build previous/tests -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($suite in '--restore','--latency','--probe') {
+          foreach ($suite in '--restore','--latency','--probe','--power') {
             foreach ($build in 'previous/tests','tests') {
               Write-Host "TEST $build $suite"
               dotnet run --project $build -c Release --no-build -- $suite
@@ -147,9 +153,21 @@ jobs:
       - name: Stress test
         if: inputs.suite == 'stress'
         run: |
+          Get-CimInstance Win32_VideoController | Select-Object Name
+          Write-Host "Battery devices:" @(Get-CimInstance Win32_Battery).Count
           dotnet run --project tests -c Release --no-build -- --restore --full
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet run --project tests -c Release --no-build -- --stress
+          # Limit the managed heap only. Do not exhaust the machine's RAM.
+          $env:DOTNET_GCHeapHardLimit = '2000000'
+          dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --stress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:DIMMER_TEST_MINUTES = '1'
+          dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --soak --boost
+      - name: Four-hour continuous session
+        if: inputs.suite == 'soak'
+        env:
+          DIMMER_TEST_MINUTES: '240'
+        run: dotnet run --project tests -c Release --no-build -- --soak --${{ matrix.mode }}
       - name: Prepare test editors in the disposable VM
         if: inputs.suite == 'apps'
         run: |

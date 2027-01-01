@@ -25,6 +25,9 @@ internal sealed class LevelPopup : NativeWindow
     private int _lastLevel;
     private uint _dpi;
     private Native.Point _position;
+    private readonly Font _symbol = new("Segoe MDL2 Assets", 20, GraphicsUnit.Pixel);
+    private readonly Font _digits = new("Segoe UI Semibold", 17, GraphicsUnit.Pixel);
+    private Bitmap? _canvas;
     public bool IsVisible => IsWindowVisible(Handle);
 
     public LevelPopup()
@@ -47,10 +50,17 @@ internal sealed class LevelPopup : NativeWindow
         base.WndProc(ref message);
     }
 
-    internal static Bitmap Render(int level, bool dark, float scale)
+    // Reuse a single canvas during a burst. Dismiss releases its pixel storage.
+    internal Bitmap Render(int level, bool dark, float scale)
     {
-        var bitmap = new Bitmap((int)Math.Round(202 * scale), (int)Math.Round(56 * scale), PixelFormat.Format32bppPArgb);
-        using var g = Graphics.FromImage(bitmap);
+        int width = (int)Math.Round(202 * scale), height = (int)Math.Round(56 * scale);
+        if (_canvas == null || _canvas.Width != width || _canvas.Height != height)
+        {
+            _canvas?.Dispose();
+            _canvas = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+        }
+        using var g = Graphics.FromImage(_canvas);
+        g.Clear(Color.Transparent);
         g.ScaleTransform(scale, scale);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -68,18 +78,16 @@ internal sealed class LevelPopup : NativeWindow
         Fill(surface, new RectangleF(.5f, .5f, 201, 55), 14, rim);
         Fill(track, new RectangleF(46, 26, 88, 4), 2);
         Fill(ink, new RectangleF(46, 26, 88f * level / Brightness.Maximum, 4), 2);
-        using var symbol = new Font("Segoe MDL2 Assets", 20, GraphicsUnit.Pixel);
-        using var digits = new Font("Segoe UI Semibold", 17, GraphicsUnit.Pixel);
         using var align = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center };
-        g.DrawString("\uE706", symbol, ink, new RectangleF(9, 4, 30, 48), align);
+        g.DrawString("\uE706", _symbol, ink, new RectangleF(9, 4, 30, 48), align);
         align.Alignment = StringAlignment.Far;
-        g.DrawString($"{level}%", digits, ink, new RectangleF(134, 4, 57, 48), align);
-        return bitmap;
+        g.DrawString($"{level}%", _digits, ink, new RectangleF(134, 4, 57, 48), align);
+        return _canvas;
     }
 
     private bool PaintLevel(int level, bool dark, uint dpi, Native.Point origin)
     {
-        using var bitmap = Render(level, dark, dpi / 96f);
+        var bitmap = Render(level, dark, dpi / 96f);
         var size = new Native.Point(bitmap.Width, bitmap.Height);
         Native.Point offset = default;
         uint blend = 0x01FF0000; // AC_SRC_OVER, full opacity, per-pixel alpha
@@ -143,6 +151,19 @@ internal sealed class LevelPopup : NativeWindow
         _timer.Start();
     }
 
-    public void Dismiss() { _timer.Stop(); if (IsVisible) ShowWindow(Handle, 0); }
-    public void Close() { _timer.Stop(); DestroyHandle(); }
+    public void Dismiss()
+    {
+        _timer.Stop();
+        if (IsVisible) ShowWindow(Handle, 0);
+        _canvas?.Dispose();
+        _canvas = null;
+    }
+
+    public void Close()
+    {
+        Dismiss();
+        _symbol.Dispose();
+        _digits.Dispose();
+        DestroyHandle();
+    }
 }
