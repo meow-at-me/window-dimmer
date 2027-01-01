@@ -260,7 +260,7 @@ function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
     $late = ($DuringLoad -or $RestoreDuringLoad) -and $phase -eq 'first'
     if ($restoreTrial) { Measure-LoadingRestores $clock $layer }
     elseif ($late) { Measure-LoadingInput $clock }
-    $panel = Wait-Probe 'both visible and enabled WebView2 sliders at 50% and 125%' {
+    $slidersReady = {
         $h = [PanelMemoryProbe]::Panel($app.Id)
         if ($h -eq [IntPtr]::Zero) { return }
         $doc = [AutomationElement]::FromHandle($h).FindFirst([TreeScope]::Descendants, $documentQuery)
@@ -276,11 +276,31 @@ function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
         }
         if ($found.Count -eq 2) { return $h }
     }
+    $panel = Wait-Probe 'both visible and enabled WebView2 sliders at 50% and 125%' $slidersReady
     $clock.Stop()
     if ($late) { Write-Host "PAIR first observed after deferred UI Automation" }
     else { Write-Host "PAIR build=$build phase=$phase hidden_ms=$hiddenMs interactive_ms=$($clock.ElapsedMilliseconds)" }
     Wait-Fixture 1000
     Measure-Pair $phase $true
+    if ($late -and $DuringLoad) {
+        # The 40 timed messages finish at the starting level. Require a
+        # nonmatching value in each direction after the timed observation.
+        $active = $forms[1]
+        $name = "$processName $([char]0x2014) $($active.Text)"
+        if ($levels[$name] -ne 125) { throw 'Expected the active slider at 125%' }
+        foreach ($expected in 130,135,130,125) {
+            $step = if ($expected -gt $levels[$name]) { 1 } else { -1 }
+            $levels[$name] = $expected
+            [PanelMemoryProbe]::Step($app.Id, $active.Handle, $step)
+            $null = Wait-Probe "both visible sliders and layer at $expected%" {
+                [PanelMemoryProbe]::RequireForeground($active.Handle)
+                if ([PanelMemoryProbe]::Adjusted($app.Id, $active.Handle, $expected) -and
+                    [PanelMemoryProbe]::Adjusted($app.Id, $forms[0].Handle, 50) -and
+                    (& $slidersReady) -eq $panel) { return $true }
+            }
+            Write-Host "PAIR-CONFIRM both sliders and protected layers at 50% and $expected%"
+        }
+    }
     return $panel
 }
 
