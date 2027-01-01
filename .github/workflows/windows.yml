@@ -177,6 +177,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compare input, presentation, color and CPU
         if: inputs.suite == 'compare'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
         run: |
           $failed = @()
           foreach ($suite in '--restore','--latency','--probe','--power') {
@@ -184,6 +186,18 @@ jobs:
               Write-Host "TEST $build $suite"
               dotnet run --project $build -c Release --no-build -- $suite
               if ($LASTEXITCODE) { $failed += "$build $suite" }
+            }
+          }
+          foreach ($build in 'tests','previous/tests') {
+            $dll = "$build/bin/Release/net10.0-windows/WindowDimmer.Tests.dll"
+            Write-Host "TEST $build --probe --stamp"
+            dotnet $dll --probe --stamp
+            if ($LASTEXITCODE) { $failed += "$build stamp" }
+            foreach ($cover in 'black','gray') {
+              $env:DIMMER_COVER = $cover
+              Write-Host "TEST $build --uncover $cover"
+              dotnet $dll --uncover
+              if ($LASTEXITCODE) { $failed += "$build uncover $cover" }
             }
           }
           if ($failed.Count) { throw "Failed comparisons $failed" }
