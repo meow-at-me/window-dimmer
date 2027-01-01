@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Forms = System.Windows.Forms;
 using static WindowDimmer.Native;
@@ -10,6 +10,14 @@ namespace WindowDimmer.Tests;
 
 internal static partial class Program
 {
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window, int command);
+
+    private static void RequestShow(nint hwnd, int command)
+    {
+        // A taskbar click does not synchronously block the controller thread.
+        if (!ShowWindowAsync(hwnd, command)) throw new InvalidOperationException("Window command failed");
+    }
+
     private static void Report(string label, List<double> times)
     {
         times.Sort();
@@ -44,12 +52,12 @@ internal static partial class Program
             for (int i = 0; i < count; i++)
             {
                 var clock = Stopwatch.StartNew();
-                ShowWindow(hwnd, 6);
+                RequestShow(hwnd, 6);
                 SpinUntil(() => IsIconic(hwnd) && !IsWindowVisible(layer), "minimize");
                 hide.Add(clock.Elapsed.TotalMilliseconds);
                 DwmFlush();
                 clock.Restart();
-                ShowWindow(hwnd, 4);
+                RequestShow(hwnd, 4);
                 SpinUntil(() => IsWindowVisible(hwnd) && !IsIconic(hwnd), "unminimize");
                 double window = clock.Elapsed.TotalMilliseconds;
                 SpinUntil(() => IsWindowVisible(layer) && GetWindow(hwnd, Prev) == layer &&
@@ -74,14 +82,14 @@ internal static partial class Program
     }
 
     // A test-only opt-out on the synthetic fixture, just like Capture().
-    // Sample one pixel on a separate thread so reading it never stalls the UI
+    // Sample one scanline on a separate thread so reading it never stalls the UI
     // dispatcher. The production capture exclusion is tested in RestoreTrials.
     private static void ProbeRestore(Target target, Point point)
     {
         using var controller = new Brightness(_ => true);
         controller.Prepare();
         nint hwnd = target.Hwnd;
-        using var image = new System.Drawing.Bitmap(1, 1);
+        using var image = new System.Drawing.Bitmap(18, 1);
         using var graphics = System.Drawing.Graphics.FromImage(image);
         nint dst = graphics.GetHdc();
         int Pixel()
@@ -89,8 +97,9 @@ internal static partial class Program
             nint src = GetDC(0);
             try
             {
-                if (!BitBlt(dst, 0, 0, 1, 1, src, point.X, point.Y, 0x40cc0020))
+                if (!BitBlt(dst, 0, 0, 18, 1, src, point.X, point.Y, 0x40cc0020))
                     throw new InvalidOperationException("Pixel unavailable");
+                if ((GetPixel(dst, 9, 0) & 255) > 5 || (GetPixel(dst, 17, 0) & 255) < 110) return -1;
                 return (int)(GetPixel(dst, 0, 0) & 255);
             }
             finally { ReleaseDC(0, src); }
@@ -110,10 +119,10 @@ internal static partial class Program
                 List<double> times = [];
                 for (int i = 0; i < 30; i++)
                 {
-                    ShowWindow(hwnd, 6);
+                    RequestShow(hwnd, 6);
                     SpinUntil(() => IsIconic(hwnd) && !IsWindowVisible(controller.Overlay(target)), "probe minimize");
                     Pump(30);
-                    int background = Pixel();
+                    if (Pixel() != -1) throw new InvalidOperationException("Fixture still visible after minimize");
                     using var ready = new ManualResetEventSlim();
                     using var start = new ManualResetEventSlim();
                     int first = -1;
@@ -126,7 +135,7 @@ internal static partial class Program
                         while (watch.ElapsedMilliseconds < 1500)
                         {
                             int value = Pixel();
-                            if (Math.Abs(value - background) < 4 && Math.Abs(value - expected) > 4) continue;
+                            if (value < 0) continue;
                             if (first < 0) first = value;
                             if (Math.Abs(value - expected) <= 4) { delay = watch.Elapsed.TotalMilliseconds; break; }
                         }
@@ -134,10 +143,10 @@ internal static partial class Program
                     ready.Wait();
                     watch.Start();
                     start.Set();
-                    ShowWindow(hwnd, 4);
+                    RequestShow(hwnd, 4);
                     SpinUntil(() => reader.IsCompleted, "restore pixel");
                     reader.GetAwaiter().GetResult();
-                    if (Math.Abs(background - original) <= 5 || Math.Abs(background - expected) <= 5 || delay < 0)
+                    if (delay < 0)
                         missed++;
                     else
                     {

@@ -40,7 +40,7 @@ public partial class App : Application
 
         _settings = Settings.Load();
         _brightness = new Brightness();
-        if (!background) CreatePanel(openAtStartup: true);
+        if (!background) CreatePanel();
         _input = new Shortcuts(Change);
         _brightness.Changed += UpdateTray;
         CreateTray();
@@ -58,9 +58,9 @@ public partial class App : Application
         });
     }
 
-    private void CreatePanel(bool openAtStartup)
+    private void CreatePanel()
     {
-        var panel = new DimmerPanel(_brightness, _settings, openAtStartup: openAtStartup);
+        var panel = new DimmerPanel(_brightness, _settings, openAtStartup: true);
         _panel = panel;
         MainWindow = panel;
         panel.SettingsChanged += Configure;
@@ -77,7 +77,7 @@ public partial class App : Application
     {
         if (_panel == null)
         {
-            CreatePanel(openAtStartup: true);
+            CreatePanel();
             _panel!.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);
         }
         _panel.Open(fromTray);

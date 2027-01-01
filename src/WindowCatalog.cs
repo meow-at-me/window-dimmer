@@ -16,6 +16,7 @@ internal sealed record WindowItem(Target Target, string Title, string App, strin
 
 internal static class WindowCatalog
 {
+    [ThreadStatic] private static StringBuilder? _className;
     private static readonly HashSet<string> Ignored = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "#32768",
@@ -32,8 +33,8 @@ internal static class WindowCatalog
 
         int ex = ExStyle(hwnd);
         if ((ex & ExNoActivate) != 0 || GetWindowTextLength(hwnd) == 0 || Cloaked(hwnd)) return default;
-        var className = new StringBuilder(256);
-        GetClassName(hwnd, className, className.Capacity);
+        var className = _className ??= new StringBuilder(256);
+        if (GetClassName(hwnd, className, className.Capacity) == 0) return default;
         string name = className.ToString();
         if (Ignored.Contains(name)) return default;
         // Some independent messenger chat windows use the tool window style.

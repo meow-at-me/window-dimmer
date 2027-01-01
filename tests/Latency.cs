@@ -21,6 +21,10 @@ internal static partial class Program
         var work = Monitor(MonitorFromPoint(new Point(0, 0), 2)).Work;
         var window = CreateWindowEx(ExTopmost, wc.Name, "Window Dimmer timing test", 0x80000000,
             work.Left + 90, work.Top + 120, 480, 240, 0, 0, wc.Instance, 0);
+        // Adjacent black and white marks identify the fixture in partial or
+        // animated frames. Never confuse desktop wallpaper with its gray patch.
+        CreateWindowEx(0, "STATIC", "", 0x50000004, 45, 32, 8, 16, window, 0, wc.Instance, 0);
+        CreateWindowEx(0, "STATIC", "", 0x50000006, 53, 32, 8, 16, window, 0, wc.Instance, 0);
         ShowWindow(window, 4);
         SetWindowPos(window, Topmost, 0, 0, 0, 0, NoSize | NoMove | Show | NoActivate);
         var timeout = Stopwatch.StartNew();
