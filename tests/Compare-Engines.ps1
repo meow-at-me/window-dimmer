@@ -1,6 +1,7 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
-      [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover)
+      [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover,
+      [switch] $Indicator)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -19,6 +20,11 @@ if ($Dynamic) {
     . ./experiments/graphics/filter/Dynamic.ps1
     $variants = 'control','dynamic','prefilter'
     if ($QuickCover) { $variants += 'known' }
+}
+if ($Indicator) {
+    . ./experiments/performance/indicator/Timer.ps1
+    $variants = 'control','deadline','draw','combined'
+    $reference = @{}
 }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $incomplete = [Collections.Generic.List[string]]::new()
@@ -124,6 +130,15 @@ function New-RendererBuild([string] $variant) {
     }
     if ($Paint) { Set-PaintProbe -Base $base -Variant $variant }
     if ($variant -in 'dynamic','prefilter') { Set-DynamicFilter -Base $base -Variant $variant }
+    if ($Indicator) {
+        Copy-Item experiments/qa/IndicatorTrial.cs "$base/tests/"
+        $file = "$base/tests/Program.cs"
+        $source = Get-Content $file -Raw
+        $entry = 'if (args.Contains("--latency-target"))'
+        if (!$source.Contains($entry)) { throw 'Test entry point changed' }
+        Set-Content $file $source.Replace($entry, 'if (args.Contains("--indicator-trial")) { IndicatorTrial(); return 0; } ' + $entry)
+        if ($variant -ne 'control') { Set-IndicatorTrial -Base $base -Variant $variant }
+    }
     dotnet build "$base/tests" -c Release -v:q
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     $built[$variant] = "$base/tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll"
@@ -135,7 +150,7 @@ function Invoke-RendererTrial($name, $pass, $test) {
     Write-Host "TRIAL $name $pass $test"
     $proc = Start-Process dotnet -ArgumentList "$($built[$name]) $test" -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     try {
-        $limit = if ($test -like '--uncover*') { 150000 } else { 90000 }
+        $limit = if ($test -like '--uncover*') { 150000 } elseif ($Indicator) { 120000 } else { 90000 }
         $timeout = !$proc.WaitForExit($limit)
         if ($timeout) { $proc.Kill($true) }
         $proc.WaitForExit()
@@ -178,6 +193,16 @@ function Invoke-RendererTrial($name, $pass, $test) {
             return
         }
         if ($verdict -and $lines -notcontains "PASS $verdict") { throw 'No final verdict' }
+        if ($Indicator) {
+            $images = @($lines -match '^INDICATOR RENDER ' | Sort-Object -Unique)
+            if ($images.Count -ne 6 -or !($lines -match '^INDICATOR HIDE ') -or !($lines -match '^INDICATOR BENCH ')) {
+                throw 'Incomplete indicator trial'
+            }
+            if ($pass -eq 1 -and $name -eq 'control') { $reference.images = $images }
+            if (!$reference.images -or (Compare-Object $reference.images $images -CaseSensitive)) {
+                throw 'Indicator pixels differ from control'
+            }
+        }
         Write-Host "RESULT $name $pass $test OK"
     } finally { $proc.Dispose() }
 }
@@ -189,7 +214,8 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($QuickCover) {
+        $tests = if ($Indicator) { '--indicator-trial' }
+                 elseif ($QuickCover) {
                     $option = if ($name -eq 'known') { ' --filter' } else { '' }
                     "--uncover --quick-cover --strict$option"
                  }

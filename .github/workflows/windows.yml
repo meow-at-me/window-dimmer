@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup, indicator]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -281,6 +281,11 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Engines.ps1 -Present
+      - name: Compare indicator cost, hide timing and exact rendered pixels
+        if: inputs.suite == 'indicator'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Compare-Engines.ps1 -Indicator
       - name: Reveal a changing source under a separate opaque window
         if: inputs.suite == 'uncover'
         env:
