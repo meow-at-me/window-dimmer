@@ -110,6 +110,95 @@ PanelTrace.Mark("controller.begin");
         'private void UseBasicPanel(int attempt)' = 'private void UseBasicPanel(int attempt, string reason)'
         'if (!IsVisible) return;' = 'PanelTrace.Mark(reason); if (!IsVisible) return;'
     })
+    if ($env:DIMMER_RESTORES -eq 'true') {
+        # Only the disposable restore build gets these probes. Pass the cause
+        # explicitly so a nested WinEvent cannot overwrite a pending repair.
+        $engine = Get-Item -LiteralPath (Join-Path $src.FullName 'Brightness.cs')
+        if ($engine.LinkType) { throw 'Linked restore source' }
+        $code = Get-Content -LiteralPath $engine.FullName -Raw -Encoding utf8
+        $code = Add-TraceMarks $code ([ordered]@{
+            '_repair.Tick += (_, _) => Refresh();' = '_repair.Tick += (_, _) => Refresh(origin: "repair");'
+            'if (Count == 0 || id != 0 || child != 0) return;' = @'
+RestoreTrace.Event(hwnd, type, time, id == 0 && child == 0);
+        if (Count == 0 || id != 0 || child != 0) return;
+'@
+            'RefreshOne(target, false);' = 'RefreshOne(target, false, "direct", type);'
+            'Refresh(checkClip: false);' = 'Refresh(checkClip: false, origin: "render.all");'
+            'RefreshOne(_pendingTarget, false);' = 'RefreshOne(_pendingTarget, false, "render.one");'
+            'internal void Refresh(bool checkClip = true)' = 'internal void Refresh(bool checkClip = true, string origin = "sync")'
+            'RefreshOne(target, checkClip);' = 'RefreshOne(target, checkClip, origin);'
+            'private void RefreshOne(Target target, bool checkClip)' = 'private void RefreshOne(Target target, bool checkClip, string origin, uint kind = 0)'
+            'if (!_shades.TryGetValue(target, out var shade)) return;' = @'
+int slot = RestoreTrace.Add(target.Hwnd, origin, kind);
+        if (!_shades.TryGetValue(target, out var shade)) return;
+'@
+            'try { shade.Follow(target.Hwnd, Paused, checkClip); }' = @'
+try
+        {
+            RestoreTrace.Before(slot, shade.Handle);
+            shade.Follow(target.Hwnd, Paused, checkClip);
+            RestoreTrace.After(slot, shade.Handle);
+        }
+'@
+        })
+        # Single writer on the brightness dispatcher. Nothing is formatted or
+        # written to disk on the hot path. No window handles or captions in the log.
+        $code += @'
+
+internal static class RestoreTrace
+{
+    private static readonly nint Fixture;
+    private static readonly (long Tick, string Route, uint Kind, int Age, long Begin, long End, bool Was, bool Now)[] Rows =
+        new (long, string, uint, int, long, long, bool, bool)[4096];
+    private static int count;
+    static RestoreTrace()
+    {
+        if (!long.TryParse(Environment.GetEnvironmentVariable("DIMMER_RESTORE_HWND"), out long h) || h == 0) return;
+        Fixture = (nint)h;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Save();
+    }
+    internal static int Add(nint h, string route, uint kind)
+    {
+        if (Fixture == 0 || h != Fixture) return -1;
+        int i = count++;
+        if (i >= Rows.Length) return -1;
+        Rows[i] = (System.Diagnostics.Stopwatch.GetTimestamp(), route, kind, 0, 0, 0, false, false);
+        return i;
+    }
+    internal static void Event(nint h, uint type, uint generated, bool window)
+    {
+        int i = Add(h, window ? "event" : "ignored", type);
+        // dwmsEventTime is a coarse 32-bit uptime stamp, not a QPC timestamp.
+        if (i >= 0) Rows[i].Age = unchecked(Environment.TickCount - (int)generated);
+    }
+    internal static void Before(int i, nint layer)
+    {
+        if (i < 0) return;
+        Rows[i].Was = IsWindowVisible(layer);
+        Rows[i].Begin = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+    internal static void After(int i, nint layer)
+    {
+        if (i < 0) return;
+        Rows[i].End = System.Diagnostics.Stopwatch.GetTimestamp();
+        Rows[i].Now = IsWindowVisible(layer);
+    }
+    private static void Save()
+    {
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"DimmerRestore-{Environment.ProcessId}.tsv");
+        using var log = new System.IO.StreamWriter(path, false);
+        log.WriteLine("tick\troute\tkind\tage\tbegin\tend\twas\tnow");
+        if (count > Rows.Length) { log.WriteLine("0\toverflow"); return; }
+        for (int i = 0; i < count; i++)
+        {
+            var r = Rows[i];
+            log.WriteLine(FormattableString.Invariant($"{r.Tick}\t{r.Route}\t{r.Kind:X}\t{r.Age}\t{r.Begin}\t{r.End}\t{(r.Was ? 1 : 0)}\t{(r.Now ? 1 : 0)}"));
+        }
+    }
+}
+'@
+        Set-Content -LiteralPath $engine.FullName -Value $code -Encoding utf8 -NoNewline
+    }
     Set-Content -LiteralPath $appFile.FullName -Value $app -Encoding utf8
     Set-Content -LiteralPath $panelFile.FullName -Value $panel -Encoding utf8 -NoNewline
 }

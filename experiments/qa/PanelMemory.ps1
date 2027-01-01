@@ -8,6 +8,7 @@ param([ValidateSet('previous','release')][string[]]$Builds = @('previous','relea
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or ![Environment]::UserInteractive) { throw 'Hosted Windows desktop only' }
+$traceRestores = $RestoreDuringLoad -and $env:DIMMER_RESTORES -eq 'true'
 
 # Import the read-only path of the existing process-tree sampler.
 . "$PSScriptRoot\..\..\tests\Measure-Memory.ps1" 6>$null
@@ -60,6 +61,7 @@ public static class PanelMemoryProbe {
             throw new InvalidOperationException("The app hotkey listener is unavailable.");
     }
     static Rect restoreBounds;
+    public static long HideTick, StartTick, ReturnTick, FrameTick, ObserverTick;
     public static IntPtr RestoreLayer(int pid, IntPtr fixture) {
         if (!Adjusted(pid, fixture, 125) || DwmGetWindowAttribute(fixture, 9, out restoreBounds, 16) != 0)
             throw new InvalidOperationException("Missing 125% layer");
@@ -69,11 +71,19 @@ public static class PanelMemoryProbe {
     public static void ShowFixture(IntPtr fixture, bool restore) {
         if (!Owned(fixture, Environment.ProcessId) || IsIconic(fixture) != restore)
             throw new InvalidOperationException("Unexpected restore fixture");
+        if (restore) {
+            FrameTick = ObserverTick = 0;
+            StartTick = System.Diagnostics.Stopwatch.GetTimestamp();
+        } else HideTick = System.Diagnostics.Stopwatch.GetTimestamp();
         ShowWindow(fixture, restore ? 4 : 7); // Never activate or change the focus target.
+        if (restore) ReturnTick = System.Diagnostics.Stopwatch.GetTimestamp();
     }
     public static bool BackAtOriginalFrame(IntPtr h) {
-        return !IsIconic(h) && IsWindowVisible(h) &&
+        bool reached = !IsIconic(h) && IsWindowVisible(h) &&
             DwmGetWindowAttribute(h, 9, out Rect r, 16) == 0 && r.Equals(restoreBounds);
+        if (reached && FrameTick == 0)
+            System.Threading.Interlocked.CompareExchange(ref FrameTick, System.Diagnostics.Stopwatch.GetTimestamp(), 0);
+        return reached;
     }
     // Observe on another thread. The fixture's own message pump can be busy
     // repainting after ShowWindow. Keep the full UI-side checks as well.
@@ -85,8 +95,10 @@ public static class PanelMemoryProbe {
         var sample = System.Threading.Tasks.Task.Run(() => {
             ready.Set();
             while (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalSeconds < 6) {
-                if (clock.IsRunning && IsWindowVisible(layer) && Reached(pid, h, layer, true))
+                if (clock.IsRunning && IsWindowVisible(layer) && Reached(pid, h, layer, true)) {
+                    ObserverTick = System.Diagnostics.Stopwatch.GetTimestamp();
                     return clock.ElapsedMilliseconds;
+                }
                 System.Threading.Thread.Sleep(1);
             }
             return -1L;
@@ -218,6 +230,54 @@ function Measure-LoadingInput([Stopwatch]$clock) {
     while ($clock.ElapsedMilliseconds -lt 12000) { Wait-Fixture 20 }
 }
 
+function Write-RestoreTrace([int]$appPid) {
+    # Read only after a successful application exit. The native controller, UI
+    # and independent observer use the same machine-wide performance counter.
+    $dir = [IO.Path]::GetTempPath()
+    $rows = @(Import-Csv (Join-Path $dir "DimmerRestore-$appPid.tsv") -Delimiter ([char]9))
+    $stages = @(Import-Csv (Join-Path $dir 'DimmerPanel-Trace.tsv') -Delimiter ([char]9))
+    if (!$rows.Count -or $rows[0].route -eq 'overflow' -or $restoreSteps.Count -ne 40 -or
+        !$stages.Count -or [int]$stages[0].pid -ne $appPid) { throw 'Incomplete restore trace' }
+    $scale = 1000.0 / [Stopwatch]::Frequency
+    function Get-RestoreOffset([long]$tick) {
+        if (!$tick) { return '-' }
+        return [Math]::Round(($tick - $step.Request) * $scale, 3)
+    }
+    Write-Host "RESTORE-CLOCK pid=$appPid frequency=$([Stopwatch]::Frequency) rows=$($rows.Count)"
+    foreach ($stage in $stages) {
+        if ($stage.open -eq '1') { Write-Host "RESTORE-HOST tick=$($stage.ticks) stage=$($stage.stage)" }
+    }
+    # Include the preceding minimize (negative offsets), late callbacks and
+    # overlapping Follow calls. The last trial ends before the UIA checks.
+    $index = 0
+    for ($i = 0; $i -lt $restoreSteps.Count; $i++) {
+        $step = $restoreSteps[$i]
+        $until = if ($i + 1 -lt $restoreSteps.Count) { $restoreSteps[$i + 1].Hide } else { $step.Done + [Stopwatch]::Frequency / 20 }
+        $detail = [Collections.Generic.List[string]]::new()
+        $shows = [Collections.Generic.List[string]]::new()
+        while ($index -lt $rows.Count -and [long]$rows[$index].tick -lt $until) {
+            $row = $rows[$index]
+            $index++
+            if ([long]$row.tick -lt $step.Hide -and [long]$row.end -lt $step.Hide) { continue }
+            $at = Get-RestoreOffset $row.tick
+            if ($row.route -in 'event','ignored') {
+                $detail.Add("$($row.route).0x$($row.kind)@$at/age=$($row.age)")
+                continue
+            }
+            $path = $row.route
+            if ($row.kind -ne '0') { $path += ".0x$($row.kind)" }
+            $begin = Get-RestoreOffset $row.begin
+            $end = Get-RestoreOffset $row.end
+            $detail.Add("$path@$at[$begin,$end,$($row.was)>$($row.now)]")
+            if ([long]$row.end -ge $step.Request -and $row.was -eq '0' -and $row.now -eq '1') {
+                $shows.Add("$path@$end")
+            }
+        }
+        $cause = if ($shows.Count) { $shows -join ',' } else { 'unknown' }
+        Write-Host "RESTORE-PATH i=$i start_tick=$($step.Request) hide_ms=$(Get-RestoreOffset $step.Hide) return_ms=$(Get-RestoreOffset $step.Returned) frame_ms=$(Get-RestoreOffset $step.Frame) observer_ms=$(Get-RestoreOffset $step.Observer) ui_ms=$(Get-RestoreOffset $step.Aligned) dwm_ms=$(Get-RestoreOffset $step.Done) show=$cause trace=$($detail -join ' ')"
+    }
+}
+
 function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
     $focus = $forms[0].Handle
     $fixture = $forms[1].Handle
@@ -255,18 +315,27 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
                 [Threading.Thread]::Sleep(1)
             } while ($true)
             if (!$restore) { $hide += $watch.ElapsedMilliseconds; continue }
+            $alignTick = [Stopwatch]::GetTimestamp()
             $align += $watch.ElapsedMilliseconds
             if ($normal -lt 0) { $normal = $align[-1] }
             $show += $returned
             $visible += $normal
             $additional += $align[-1] - $normal
             [PanelMemoryProbe]::FlushAndCheck($fixture)
+            $doneTick = [Stopwatch]::GetTimestamp()
             $flush += $watch.ElapsedMilliseconds
             [PanelMemoryProbe]::RequireForeground($focus)
             if (![PanelMemoryProbe]::Reached($app.Id, $fixture, $layer, $true)) { throw 'Layer changed during composition' }
             $observed = $sample.GetAwaiter().GetResult()
             if ($observed -lt 0) { throw 'Observer did not confirm the protected restore' }
             $observer += $observed
+            if ($traceRestores) {
+                $restoreSteps.Add([pscustomobject]@{
+                    Hide = [PanelMemoryProbe]::HideTick; Request = [PanelMemoryProbe]::StartTick
+                    Returned = [PanelMemoryProbe]::ReturnTick; Frame = [PanelMemoryProbe]::FrameTick
+                    Observer = [PanelMemoryProbe]::ObserverTick; Aligned = $alignTick; Done = $doneTick
+                })
+            }
             Write-Host "RESTORE-STEP start_ms=$start show_ms=$returned visible_ms=$normal observer_ms=$observed align_ms=$($align[-1]) dwm_ms=$($flush[-1])"
             # Keep slow trials in the results. Don't try to catch up by
             # minimizing and restoring again within the same compositor frame.
@@ -378,7 +447,12 @@ try {
     foreach ($build in $Builds) {
         $exe = (Resolve-Path "$PSScriptRoot\..\..\artifacts\$build\WindowDimmer.exe").Path
         $signal = $null
-        $app = Start-Process -FilePath $exe -ArgumentList '--background' -PassThru -WindowStyle Hidden
+        $options = @{}
+        if ($traceRestores) {
+            $restoreSteps = [Collections.Generic.List[object]]::new(40)
+            $options.Environment = @{ DIMMER_RESTORE_HWND = $forms[1].Handle.ToInt64().ToString() }
+        }
+        $app = Start-Process -FilePath $exe -ArgumentList '--background' -PassThru -WindowStyle Hidden @options
         try {
             $signal = Wait-Probe 'activation signal' {
                 try { [Threading.EventWaitHandle]::OpenExisting('Local\WindowDimmer.Open.v1') }
@@ -416,6 +490,7 @@ try {
             }
             Invoke-PanelAction $panel 'Quit Window Dimmer'
             if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw "Quit failed for $build" }
+            if ($traceRestores) { Write-RestoreTrace $app.Id }
         } finally {
             if ($signal) { $signal.Dispose() }
             if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
