@@ -143,13 +143,15 @@ jobs:
           Copy-Item ui/dist previous/ui/dist -Recurse
           dotnet build previous/tests -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $failed = @()
           foreach ($suite in '--restore','--latency','--probe','--power') {
             foreach ($build in 'previous/tests','tests') {
               Write-Host "TEST $build $suite"
               dotnet run --project $build -c Release --no-build -- $suite
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              if ($LASTEXITCODE) { $failed += "$build $suite" }
             }
           }
+          if ($failed.Count) { throw "Failed comparisons $failed" }
       - name: Stress test
         if: inputs.suite == 'stress'
         run: |

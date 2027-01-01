@@ -108,7 +108,8 @@ internal static partial class Program
         {
             Pump(150);
             int original = Pixel();
-            Check(original is > 90 and < 170, $"probe reference {original}");
+            Check(original is > 90 and < 170,
+                $"probe reference {original} with markers {GetPixel(dst, 9, 0) & 255}/{GetPixel(dst, 17, 0) & 255}");
             foreach (int level in new[] { 50, 125 })
             {
                 controller.Set(target, level);

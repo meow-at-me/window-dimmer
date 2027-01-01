@@ -14,17 +14,28 @@ internal static partial class Program
     // Separate process so WinEvent tracking sees real out-of-process move events.
     private static void LatencyTarget()
     {
-        WindowProc proc = DefWindowProc;
+        WindowProc proc = (hwnd, message, w, l) =>
+        {
+            if (message != 15) return DefWindowProc(hwnd, message, w, l);
+            var dc = GetDC(hwnd);
+            try
+            {
+                using var g = System.Drawing.Graphics.FromHdc(dc);
+                g.Clear(System.Drawing.Color.Gray);
+                g.FillRectangle(System.Drawing.Brushes.Black, 45, 32, 8, 16);
+                g.FillRectangle(System.Drawing.Brushes.White, 53, 32, 8, 16);
+                g.DrawString("Restore sample 0123456789", System.Drawing.SystemFonts.DefaultFont,
+                    System.Drawing.Brushes.White, 75, 30);
+            }
+            finally { ReleaseDC(hwnd, dc); ValidateRect(hwnd, 0); }
+            return 0;
+        };
         var wc = new WindowClass { Name = "WindowDimmer.LatencyFixture", Procedure = proc,
             Instance = GetModuleHandle(null), Background = GetStockObject(2) };
         if (RegisterClass(ref wc) == 0) return;
         var work = Monitor(MonitorFromPoint(new Point(0, 0), 2)).Work;
         var window = CreateWindowEx(ExTopmost, wc.Name, "Window Dimmer timing test", 0x80000000,
             work.Left + 90, work.Top + 120, 480, 240, 0, 0, wc.Instance, 0);
-        // Adjacent black and white marks identify the fixture in partial or
-        // animated frames. Never confuse desktop wallpaper with its gray patch.
-        CreateWindowEx(0, "STATIC", "", 0x50000004, 45, 32, 8, 16, window, 0, wc.Instance, 0);
-        CreateWindowEx(0, "STATIC", "", 0x50000006, 53, 32, 8, 16, window, 0, wc.Instance, 0);
         ShowWindow(window, 4);
         SetWindowPos(window, Topmost, 0, 0, 0, 0, NoSize | NoMove | Show | NoActivate);
         var timeout = Stopwatch.StartNew();
