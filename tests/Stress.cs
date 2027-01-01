@@ -23,7 +23,7 @@ internal static partial class Program
     private static void DispatchFor(TimeSpan duration)
     {
         var frame = new DispatcherFrame();
-        var end = new DispatcherTimer { Interval = duration };
+        var end = new DispatcherTimer(DispatcherPriority.Normal) { Interval = duration };
         end.Tick += (_, _) => { end.Stop(); frame.Continue = false; };
         end.Start();
         Dispatcher.PushFrame(frame);
@@ -215,29 +215,6 @@ internal static partial class Program
                 p.Refresh();
                 Console.WriteLine($"METRIC {count} layers x200 repair wall={duration:F1} ms cpu={(p.TotalProcessorTime - cpu).TotalMilliseconds:F1} ms allocated={used} bytes");
             }
-            controller.Reset();
-            var adjusted = windows.Take(3).Select(w =>
-                new Target(w.Handle, (uint)p.Id, GetWindowThreadProcessId(w.Handle, out _))).ToArray();
-            foreach (var window in adjusted)
-            {
-                controller.Set(window, 95);
-                CheckLayer(controller.Overlay(window), 95, "just below original");
-                controller.Set(window, 100);
-                Check(controller.Overlay(window) == 0, "no layer at 100%");
-                var watch = Stopwatch.StartNew();
-                controller.Set(window, 105);
-                Forms.Application.DoEvents();
-                DwmFlush();
-                Console.WriteLine($"METRIC boost {controller.Count} at 105% through DWM {watch.Elapsed.TotalMilliseconds:F2} ms");
-                CheckLayer(controller.Overlay(window), 105, "just above original");
-            }
-            controller.SetPaused(true);
-            Check(adjusted.All(t => !IsWindowVisible(controller.Overlay(t))), "pause all three boosted windows");
-            controller.SetPaused(false);
-            Pump();
-            Check(adjusted.All(t => IsWindowVisible(controller.Overlay(t)) && controller.Level(t) == 105),
-                "resume all three boosted windows");
-            Resources("three boosted windows");
         }
         finally
         {
@@ -246,5 +223,61 @@ internal static partial class Program
         }
         Pump(300);
         Resources("after reset");
+    }
+
+    private static void MultiBoost()
+    {
+        using var a = new Sample(45, 100, "Boost A");
+        using var b = new Sample(350, 100, "Boost B");
+        using var c = new Sample(45, 320, "Boost C");
+        using var controller = new Brightness();
+        controller.Prepare();
+        var adjusted = new[] { a, b, c }.Select(w =>
+            new Target(w.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(w.Handle, out _))).ToArray();
+        foreach (bool overlap in new[] { false, true })
+        {
+            if (overlap)
+            {
+                b.SetBounds(60, 115, 270, 160);
+                c.SetBounds(75, 130, 270, 160);
+            }
+            Console.WriteLine($"TEST three simultaneous boosts overlap={overlap}");
+            foreach (var window in adjusted)
+            {
+                controller.Set(window, 95);
+                CheckLayer(controller.Overlay(window), 95, "just below original");
+                controller.Set(window, 100);
+                Check(controller.Overlay(window) == 0, "no layer at 100%");
+                var watch = Stopwatch.StartNew();
+                controller.Set(window, 105);
+                if (DwmFlush() != 0) throw new InvalidOperationException("Composition failed");
+                Console.WriteLine($"METRIC boost {controller.Count} at 105% through DWM {watch.Elapsed.TotalMilliseconds:F2} ms");
+                CheckLayer(controller.Overlay(window), 105, "just above original");
+            }
+            List<double> responsiveness = [];
+            for (int i = 0; i < 50; i++)
+            {
+                DispatchFor(TimeSpan.FromMilliseconds(20));
+                var watch = Stopwatch.StartNew();
+                var frame = new DispatcherFrame();
+                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    controller.Set(adjusted[i % 3], i % 2 == 0 ? 125 : 105);
+                    frame.Continue = false;
+                });
+                Dispatcher.PushFrame(frame);
+                responsiveness.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            Report("three boosted windows, input to level change", responsiveness);
+            foreach (var t in adjusted) controller.Set(t, 105);
+            controller.SetPaused(true);
+            Check(adjusted.All(t => !IsWindowVisible(controller.Overlay(t))), "pause all three boosted windows");
+            controller.SetPaused(false);
+            DispatchFor(TimeSpan.FromMilliseconds(200));
+            Check(adjusted.All(t => IsWindowVisible(controller.Overlay(t)) && controller.Level(t) == 105),
+                "resume all three boosted windows");
+            Resources("three boosted windows");
+            controller.Reset();
+        }
     }
 }

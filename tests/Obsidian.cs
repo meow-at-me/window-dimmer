@@ -116,6 +116,9 @@ internal static partial class Program
             ShowWindow(second.Hwnd, 9);
             Pump(600);
             Check(IsWindowVisible(controller.Overlay(second)) && controller.Level(second) == 35, "Obsidian restore");
+            RestoreTrials(controller, second, 4);
+            controller.Set(first, 60);
+            controller.Set(second, 35);
             controller.SetPaused(true);
             Check(!IsWindowVisible(controller.Overlay(first)) && !IsWindowVisible(controller.Overlay(second)), "Obsidian pause");
             controller.SetPaused(false);

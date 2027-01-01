@@ -169,17 +169,30 @@ jobs:
           }
       - name: Stress test
         if: inputs.suite == 'stress'
+        timeout-minutes: 6
         run: |
           Get-CimInstance Win32_VideoController | Select-Object Name
           Write-Host "Battery devices:" @(Get-CimInstance Win32_Battery).Count
           dotnet run --project tests -c Release --no-build -- --restore --full
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet run --project tests -c Release --no-build -- --latency --full
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Repeated wheel and movement timings
+        if: inputs.suite == 'stress'
+        timeout-minutes: 3
+        run: dotnet run --project tests -c Release --no-build -- --latency --full
+      - name: Bounded input and panel workload
+        if: inputs.suite == 'stress'
+        timeout-minutes: 5
+        run: |
           # Limit the managed heap only. Do not exhaust the machine's RAM.
           $env:DOTNET_GCHeapHardLimit = '2000000'
           dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --stress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Multiple boosts on a real dispatcher
+        if: inputs.suite == 'stress'
+        timeout-minutes: 2
+        run: dotnet run --project tests -c Release --no-build -- --multi
+      - name: Short endurance smoke test
+        if: inputs.suite == 'stress'
+        timeout-minutes: 2
+        run: |
           $env:DIMMER_TEST_MINUTES = '1'
           dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --soak --boost
       - name: Four-hour continuous session

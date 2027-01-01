@@ -128,6 +128,9 @@ internal static partial class Program
             ShowWindow(b.Hwnd, 9);
             Pump(520);
             Check(IsWindowVisible(controller.Overlay(b)) && controller.Level(b) == 35, "VS Code restore");
+            RestoreTrials(controller, b, 4);
+            controller.Set(a, 60);
+            controller.Set(b, 35);
             controller.SetPaused(true);
             Check(!IsWindowVisible(controller.Overlay(a)) && !IsWindowVisible(controller.Overlay(b)), "VS Code pause");
             controller.SetPaused(false);

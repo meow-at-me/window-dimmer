@@ -141,11 +141,13 @@ internal static partial class Program
             shortcuts.Configure(new Settings { Keys = Mods.None, Wheel = Mods.None }, false);
             Pump(140);
             Check(controller.Level(target) == 50, name + " pending wheel event ignored across pause and resume");
+            nint toReset = controller.Overlay(target);
             shortcuts.AdjustAt(center, 0);
             Pump(150);
             indicator.Dismiss();
             indicator.Close();
-            Check(!IsWindow(shade), name + " restores original brightness");
+            Check(toReset != 0 && !IsWindow(toReset) && controller.Overlay(target) == 0 && controller.Level(target) == 100,
+                name + " restores original brightness");
         }
         finally
         {
