@@ -132,7 +132,7 @@ jobs:
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
            || inputs.suite == 'pair' && '["forward","reverse"]'
            || inputs.suite == 'startup' && '["previous","release"]'
-           || inputs.suite == 'heap' && '["pair-forward","pair-reverse","input-forward","input-reverse"]'
+           || inputs.suite == 'heap' && '["pair-forward","pair-reverse","input-0","input-6","input-9"]'
            || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
@@ -400,13 +400,14 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_ORDER: ${{ matrix.mode }}
         run: |
-          # Keep UI Automation's last foreground owner out of the input VM.
+          # Only the first process in a fresh session consistently receives
+          # permission to perform the 1,000 foreground switches.
           $panel = $env:DIMMER_ORDER.StartsWith('pair')
           if ($panel) {
             .\build.ps1 -UseBuiltPanel -SkipInstaller
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          $order = '0','6','9'
+          $order = if ($panel) { '0','6','9' } else { $env:DIMMER_ORDER.Split('-')[1] }
           if ($env:DIMMER_ORDER.EndsWith('reverse')) { [array]::Reverse($order) }
           $incomplete = @()
           foreach ($setting in $order) {
