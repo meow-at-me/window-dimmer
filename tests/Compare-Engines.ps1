@@ -1,11 +1,12 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
-param([switch] $Tuning, [switch] $Repaint, [switch] $Observe)
+param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
 if ($Tuning) { $variants = 'control','sized','reverse','slow','automatic' }
 if ($Repaint) { $variants = 'control','pulse','deferred' }
 if ($Observe) { $variants = 'control','pulse','single','deferred' }
+if ($Stamp) { $variants = 'control','nexttick','pulse' }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
@@ -14,8 +15,10 @@ function New-RendererBuild([string] $variant) {
         $dir = New-Item -ItemType Directory -Path "$base/$sub" -Force
         Get-ChildItem -LiteralPath $sub -File | Copy-Item -Destination $dir.FullName
     }
-    if ($variant -eq 'events') {
-        git apply --ignore-space-change --directory=$base experiments/events/restore.patch
+    if ($variant -in 'events','nexttick') {
+        $patch = if ($variant -eq 'events') { 'experiments/events/restore.patch' }
+                 else { 'experiments/graphics/nexttick/restore.patch' }
+        git apply --ignore-space-change --directory=$base $patch
         if ($LASTEXITCODE) { throw 'Patch did not match' }
     }
     if ($variant -in 'mag','dwm','pulse') {
@@ -100,7 +103,8 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($Observe) { '--observe','--probe --strict' }
+        $tests = if ($Stamp) { '--probe --stamp --strict','--observe','--capture --text' }
+                 elseif ($Observe) { '--observe','--probe --strict' }
                  elseif ($Repaint -and $pass -eq 1) { '--probe --strict','--restore','--redraw','--capture --text','--focus','--backlog' }
                  elseif ($Repaint) { '--probe --strict','--restore','--latency' }
                  elseif ($Tuning -and $pass -eq 1) { '--redraw','--latency','--capture --text','--power' }

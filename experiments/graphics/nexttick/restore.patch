@@ -1,0 +1,37 @@
+diff --git a/src/Lightness.cs b/src/Lightness.cs
+--- a/src/Lightness.cs
++++ b/src/Lightness.cs
+@@ -19,7 +19,8 @@
+     private static bool _initialized;
++    private static readonly TimeSpan SteadyInterval = TimeSpan.FromMilliseconds(33);
+     private readonly nint _host;
+     private readonly nint _control;
+     private readonly DispatcherTimer _redraw = new(DispatcherPriority.Background)
+-        { Interval = TimeSpan.FromMilliseconds(33) };
++        { Interval = SteadyInterval };
+     private Rect _frame;
+     private bool _disposed;
+@@ -64,7 +65,8 @@
+             if (_control == 0 || !MagSetColorEffect(_control, matrix)) throw new Win32Exception();
+             _redraw.Tick += (_, _) =>
+             {
++                if (_redraw.Interval == TimeSpan.Zero) _redraw.Interval = SteadyInterval;
+                 if (!IsWindowVisible(_host)) { _redraw.Stop(); return; }
+                 InvalidateRect(_control, 0, false);
+             };
+         }
+@@ -86,7 +88,13 @@
+         if (moved || !_redraw.IsEnabled)
+         {
+             InvalidateRect(_control, 0, false);
+-            _redraw.Start();
++            if (!_redraw.IsEnabled)
++            {
++                // Only a warm, same-bounds restore gets the next background turn.
++                // Stop cancels it through the existing timer on hide or reset.
++                _redraw.Interval = moved ? SteadyInterval : TimeSpan.Zero;
++                _redraw.Start();
++            }
+         }
+         return true;
+     }

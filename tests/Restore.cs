@@ -210,17 +210,50 @@ internal static partial class Program
         finally { graphics.ReleaseHdc(dst); }
     }
 
-    private static int ReadStripe(nint dst, Point point)
+    private static int ReadStripe(nint dst, Point point, int width = 18)
     {
         nint src = GetDC(0);
         try
         {
-            if (!BitBlt(dst, 0, 0, 18, 1, src, point.X, point.Y, 0x40cc0020))
+            if (!BitBlt(dst, 0, 0, width, 1, src, point.X, point.Y, 0x40cc0020))
                 throw new InvalidOperationException("Pixel unavailable");
             if ((GetPixel(dst, 9, 0) & 255) > 5 || (GetPixel(dst, 17, 0) & 255) < 110) return -1;
             return (int)(GetPixel(dst, 0, 0) & 255);
         }
         finally { ReleaseDC(0, src); }
+    }
+
+    // All transitions start from 128 or the preceding gray. The final gray
+    // brings the fixture back to the same starting state for the next level.
+    private static int[] ProbeColors() =>
+        [64, 112, 80, 128, 96, 64, 128, 80, 112, 64,
+         96, 128, 64, 112, 80, 128, 96, 64, 128, 80,
+         112, 64, 96, 128, 80, 112, 64, 128, 80, 128];
+
+    private static void ReadOnRestore(nint hwnd, Action<Stopwatch> observe, Action? trigger = null)
+    {
+        using var ready = new ManualResetEventSlim();
+        using var start = new ManualResetEventSlim();
+        var watch = new Stopwatch();
+        var reader = Task.Run(() =>
+        {
+            ready.Set();
+            start.Wait();
+            observe(watch);
+        });
+        ready.Wait();
+        watch.Start();
+        start.Set();
+        try
+        {
+            if (trigger == null) RequestShow(hwnd, 4);
+            else trigger();
+        }
+        finally
+        {
+            SpinUntil(() => reader.IsCompleted, "restore pixel");
+            reader.GetAwaiter().GetResult();
+        }
     }
 
     // A test-only opt-out on the synthetic fixture, just like Capture().
@@ -244,9 +277,7 @@ internal static partial class Program
                 $"probe reference {original} with markers {GetPixel(dst, 9, 0) & 255}/{GetPixel(dst, 17, 0) & 255}");
             // Keep the same sequence in every build. Each transition is large
             // enough to expose a blend with the previous texture at 125%.
-            int[] colors = [64, 112, 80, 128, 96, 64, 128, 80, 112, 64,
-                            96, 128, 64, 112, 80, 128, 96, 64, 128, 80,
-                            112, 64, 96, 128, 80, 112, 64, 128, 80, 128];
+            int[] colors = ProbeColors();
             foreach (int color in new[] { 64, 80, 96, 112, 128 })
             {
                 SendMessage(hwnd, 0x8005, color, 0);
@@ -273,16 +304,11 @@ internal static partial class Program
                     int sample = i < 30 ? 128 : colors[i - 30];
                     if (i >= 30) SendMessage(hwnd, 0x8005, sample, 0);
                     int adjusted = (int)Math.Round(sample * level / 100d);
-                    using var ready = new ManualResetEventSlim();
-                    using var start = new ManualResetEventSlim();
                     int first = -1;
                     double delay = -1, firstAt = -1;
                     bool lost = false, relapse = false, observed = false;
-                    var watch = new Stopwatch();
-                    var reader = System.Threading.Tasks.Task.Run(() =>
+                    ReadOnRestore(hwnd, watch =>
                     {
-                        ready.Set();
-                        start.Wait();
                         int tail = 0;
                         while (watch.ElapsedMilliseconds < 1500)
                         {
@@ -315,12 +341,6 @@ internal static partial class Program
                             WaitForComposition();
                         }
                     });
-                    ready.Wait();
-                    watch.Start();
-                    start.Set();
-                    RequestShow(hwnd, 4);
-                    SpinUntil(() => reader.IsCompleted, "restore pixel");
-                    reader.GetAwaiter().GetResult();
                     if (lost) disappeared++;
                     if (relapse) reverted++;
                     if (!observed)

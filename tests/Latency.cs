@@ -14,12 +14,13 @@ internal static partial class Program
     // Separate process so WinEvent tracking sees real out-of-process move events.
     private static void LatencyTarget()
     {
-        int gray = 128;
+        int gray = 128, stamp = 0;
         WindowProc proc = (hwnd, message, w, l) =>
         {
             if (message == 0x8005)
             {
                 gray = Math.Clamp((int)w, 64, 128);
+                stamp = (int)l;
                 InvalidateRect(hwnd, 0, false);
                 return 0;
             }
@@ -29,6 +30,15 @@ internal static partial class Program
             {
                 using var g = System.Drawing.Graphics.FromHdc(dc);
                 g.Clear(System.Drawing.Color.FromArgb(gray, gray, gray));
+                // The ordinary probe sends zero. Draw the optional pair before
+                // the fixed marks, which tell the reader this stripe is ready.
+                if (stamp != 0)
+                {
+                    var black = System.Drawing.Brushes.Black;
+                    var white = System.Drawing.Brushes.White;
+                    g.FillRectangle(stamp > 0 ? black : white, 61, 32, 6, 16);
+                    g.FillRectangle(stamp > 0 ? white : black, 67, 32, 6, 16);
+                }
                 g.FillRectangle(System.Drawing.Brushes.Black, 45, 32, 8, 16);
                 g.FillRectangle(System.Drawing.Brushes.White, 53, 32, 8, 16);
                 g.DrawString("Restore sample 0123456789", System.Drawing.SystemFonts.DefaultFont,
@@ -88,6 +98,7 @@ internal static partial class Program
             if (args.Contains("--observe")) { ObserveRestore(controller, target); return; }
             if (args.Contains("--restore")) { RestoreTrials(controller, target, args.Contains("--full") ? 500 : 50); return; }
             if (args.Contains("--redraw")) { ProbeRedraw(target, p); return; }
+            if (args.Contains("--probe") && args.Contains("--stamp")) { ProbeStamp(target, p, args.Contains("--strict")); return; }
             if (args.Contains("--probe")) { ProbeRestore(target, p, args.Contains("--strict")); return; }
             if (args.Contains("--stress")) { Stress(controller, target, p); return; }
             var watch = new Stopwatch();
