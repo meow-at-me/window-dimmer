@@ -176,7 +176,9 @@ internal sealed class Shortcuts : IDisposable
             if (delta == 0) return true;
         }
         int revision = _revision;
-        _ui.BeginInvoke(DispatcherPriority.Input, () =>
+        // The hook has already received the wheel event. Queue the adjustment
+        // asynchronously ahead of repeated magnifier paints. Never wait here.
+        _ui.BeginInvoke(DispatcherPriority.Normal, () =>
         {
             if (_enabled && revision == _revision && target.Alive) _change(target, delta);
         });

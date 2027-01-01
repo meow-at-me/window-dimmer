@@ -183,14 +183,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $app = 'artifacts/release/WindowDimmer.exe'
           if ($env:COMPARE_QUEUE -eq 'true') {
-            Copy-Item $app 'artifacts/input.exe'
+            Copy-Item $app 'artifacts/normal.exe'
             $keys = Get-Content src/Shortcuts.cs -Raw
-            $candidate = $keys.Replace('DispatcherPriority.Input', 'DispatcherPriority.Normal')
-            if ($keys -eq $candidate) { throw 'Shortcut dispatch has changed' }
-            Set-Content src/Shortcuts.cs $candidate
+            $baseline = $keys.Replace('_ui.BeginInvoke(DispatcherPriority.Normal,', '_ui.BeginInvoke(DispatcherPriority.Input,')
+            if ($keys -eq $baseline) { throw 'Shortcut dispatch has changed' }
+            Set-Content src/Shortcuts.cs $baseline
             .\build.ps1 -UseBuiltPanel -SkipInstaller
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            Copy-Item $app 'artifacts/normal.exe'
+            Copy-Item $app 'artifacts/input.exe'
             Set-Content src/Shortcuts.cs $keys
           }
           Copy-Item experiments/qa/LiveInput.cs tests
