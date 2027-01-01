@@ -71,13 +71,16 @@ public static class PanelMemoryProbe {
             throw new InvalidOperationException("Unexpected restore fixture");
         ShowWindow(fixture, restore ? 4 : 7); // Never activate or change the focus target.
     }
+    public static bool BackAtOriginalFrame(IntPtr h) {
+        return !IsIconic(h) && IsWindowVisible(h) &&
+            DwmGetWindowAttribute(h, 9, out Rect r, 16) == 0 && r.Equals(restoreBounds);
+    }
     public static bool Reached(int pid, IntPtr h, IntPtr layer, bool restore) {
         if (!Owned(h, Environment.ProcessId) || !Owned(layer, pid) ||
             !GetWindowDisplayAffinity(layer, out var affinity) || affinity != 0x11)
             throw new InvalidOperationException("Lost layer or capture exclusion");
         if (!restore) return IsIconic(h) && !IsWindowVisible(layer);
-        return !IsIconic(h) && GetWindow(h, 3) == layer && Adjusted(pid, h, 125) &&
-            DwmGetWindowAttribute(h, 9, out Rect r, 16) == 0 && r.Equals(restoreBounds);
+        return BackAtOriginalFrame(h) && GetWindow(h, 3) == layer && Adjusted(pid, h, 125);
     }
     public static void FlushAndCheck(IntPtr h) {
         Marshal.ThrowExceptionForHR(DwmFlush());
@@ -200,6 +203,9 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
     $focus = $forms[0].Handle
     $fixture = $forms[1].Handle
     $hide = @()
+    $show = @()
+    $visible = @()
+    $additional = @()
     $align = @()
     $flush = @()
     $due = 80L
@@ -214,7 +220,12 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
             $start = $clock.ElapsedMilliseconds
             $watch = [Stopwatch]::StartNew()
             [PanelMemoryProbe]::ShowFixture($fixture, $restore)
+            $returned = $watch.ElapsedMilliseconds
+            $normal = -1L
             do {
+                if ($restore -and $normal -lt 0 -and [PanelMemoryProbe]::BackAtOriginalFrame($fixture)) {
+                    $normal = $watch.ElapsedMilliseconds
+                }
                 [Application]::DoEvents()
                 [PanelMemoryProbe]::RequireForeground($focus)
                 if ([PanelMemoryProbe]::Reached($app.Id, $fixture, $layer, $restore)) { break }
@@ -223,17 +234,21 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
             } while ($true)
             if (!$restore) { $hide += $watch.ElapsedMilliseconds; continue }
             $align += $watch.ElapsedMilliseconds
+            if ($normal -lt 0) { $normal = $align[-1] }
+            $show += $returned
+            $visible += $normal
+            $additional += $align[-1] - $normal
             [PanelMemoryProbe]::FlushAndCheck($fixture)
             $flush += $watch.ElapsedMilliseconds
             [PanelMemoryProbe]::RequireForeground($focus)
             if (![PanelMemoryProbe]::Reached($app.Id, $fixture, $layer, $true)) { throw 'Layer changed during composition' }
-            Write-Host "RESTORE-STEP start_ms=$start align_ms=$($align[-1]) dwm_ms=$($flush[-1])"
+            Write-Host "RESTORE-STEP start_ms=$start show_ms=$returned visible_ms=$normal align_ms=$($align[-1]) dwm_ms=$($flush[-1])"
             # Keep slow trials in the results. Don't try to catch up by
             # minimizing and restoring again within the same compositor frame.
             $due = [Math]::Max($due + 250, $clock.ElapsedMilliseconds + 165)
         }
     }
-    foreach ($name in 'hide','align','flush') {
+    foreach ($name in 'hide','show','visible','additional','align','flush') {
         $samples = Get-Variable -Name $name -ValueOnly
         $sorted = @($samples | Sort-Object)
         $n = $sorted.Count
@@ -324,8 +339,8 @@ try {
         $form.Tag = $level
         $form.Text = "Panel memory $level%"
         $form.StartPosition = 'Manual'
-        $left = if ($RestoreDuringLoad) { [Screen]::PrimaryScreen.WorkingArea.Right - 310 } else { 20 }
-        $form.SetBounds($left, 20 + ($forms.Count - 1) * 210, 280, 190)
+        # The application anchors to the bottom right of the monitor.
+        $form.SetBounds(20, 20 + ($forms.Count - 1) * 210, 280, 190)
         $label = [Label]::new()
         $label.Dock = 'Fill'
         $label.TextAlign = 'MiddleCenter'
