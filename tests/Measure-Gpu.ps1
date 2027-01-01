@@ -27,8 +27,9 @@ foreach ($project in 'previous/tests','tests','tests','previous/tests') {
         while (!$p.HasExited -and $clock.Elapsed.TotalSeconds -lt 100) {
             Start-Sleep -Milliseconds 580
             $start = Get-Content -LiteralPath $log | Select-Object -Last 1
-            if ($start -notmatch '^MEASURE (\w+)$') { continue }
-            $phase = $Matches[1]
+            $marker = [regex]::Match([string]$start, '^MEASURE (\w+)$')
+            if (!$marker.Success) { continue }
+            $phase = $marker.Groups[1].Value
             $rows = @(Get-CimInstance $counter -Property Name,UtilizationPercentage -ErrorAction SilentlyContinue)
             if ((Get-Content -LiteralPath $log | Select-Object -Last 1) -ne $start) { continue }
             if (!$data.ContainsKey($phase)) { $data[$phase] = @{ app=@(); dwm=@(); skip=2 } }
@@ -49,5 +50,8 @@ foreach ($project in 'previous/tests','tests','tests','previous/tests') {
                 Write-EngineReadings "$state $who" $data[$state][$who]
             }
         }
-    } finally { $p.Dispose() }
+    } finally {
+        if (!$p.HasExited) { $p.Kill($true); $p.WaitForExit() }
+        $p.Dispose()
+    }
 }
