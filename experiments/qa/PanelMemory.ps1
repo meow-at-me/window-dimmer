@@ -1,0 +1,181 @@
+# Run in pwsh on a clean hosted desktop after preparing the two packaged builds.
+using namespace System.Windows.Automation
+using namespace System.Windows.Forms
+using namespace System.Diagnostics
+param([ValidateSet('previous','release')][string[]]$Builds = @('previous','release'))
+
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
+    $env:RUNNER_OS -ne 'Windows' -or ![Environment]::UserInteractive) { throw 'Hosted Windows desktop only' }
+
+# Import the read-only path of the existing process-tree sampler.
+. "$PSScriptRoot\..\..\tests\Measure-Memory.ps1" 6>$null
+if ($running.Count) { throw 'Expected a clean desktop' }
+Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+if (!('PanelMemoryProbe' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PanelMemoryProbe {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr prev, string cls, string title);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint command);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint color, out byte alpha, out uint flags);
+
+    static bool Owned(IntPtr h, int pid) => GetWindowThreadProcessId(h, out int owner) != 0 && owner == pid;
+    public static IntPtr Panel(int pid) {
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(IntPtr.Zero, h, null, "Window Dimmer")) != IntPtr.Zero)
+            if (Owned(h, pid) && IsWindowVisible(h)) return h;
+        return IntPtr.Zero;
+    }
+    public static void Adjust(int pid, IntPtr fixture, int level) {
+        // Exercise Shortcuts.OnHotKey on this app only. No system-wide key injection.
+        IntPtr listener = FindWindowEx((IntPtr)(-3), IntPtr.Zero, null, "WindowDimmer.Input");
+        int index = level > 100 ? 0 : 1;
+        for (int i = 0; i < Math.Abs(level - 100); i += 5)
+            if (GetForegroundWindow() != fixture || !Owned(listener, pid) ||
+                !PostMessage(listener, 0x0312, (IntPtr)(0x4d00 + index), (IntPtr)(((0x21 + index) << 16) | 3)))
+                throw new InvalidOperationException("Fixture lost focus or the app hotkey listener is unavailable.");
+    }
+    public static bool Adjusted(int pid, IntPtr fixture, int level) {
+        IntPtr shade = GetWindow(fixture, 3); // GW_HWNDPREV
+        return IsWindowVisible(fixture) && Owned(shade, pid) && IsWindowVisible(shade)
+            && GetWindowDisplayAffinity(fixture, out uint source) && source == 0
+            && GetWindowDisplayAffinity(shade, out uint mask) && mask == 0x11
+            && GetLayeredWindowAttributes(shade, out _, out byte alpha, out uint flags) && (flags & 2) != 0
+            && alpha == (Math.Abs(level - 100) * 255 + 50) / 100
+            && IsWindowVisible(FindWindowEx(shade, IntPtr.Zero, "Magnifier", null)) == (level > 100);
+    }
+}
+'@
+}
+
+function Wait-Fixture([int]$ms) {
+    $clock = [Stopwatch]::StartNew()
+    do {
+        [Application]::DoEvents()
+        [Threading.Thread]::Sleep(20)
+    } while ($clock.ElapsedMilliseconds -lt $ms)
+}
+
+function Wait-Probe([string]$description, [scriptblock]$check) {
+    $deadline = [Stopwatch]::StartNew()
+    while (!$app.HasExited -and $deadline.Elapsed.TotalSeconds -lt 25) {
+        try {
+            $result = & $check
+            if ($result) { return $result }
+        } catch [Runtime.InteropServices.COMException], [ElementNotAvailableException] {
+            # WebView2 may replace its accessibility provider during startup.
+        }
+        Wait-Fixture 40
+    }
+    throw "Missing $description for $build"
+}
+
+function Measure-Pair([string]$phase, [bool]$visible) {
+    if (([PanelMemoryProbe]::Panel($app.Id) -ne [IntPtr]::Zero) -ne $visible) { throw "Panel visibility changed during $phase" }
+    foreach ($form in $forms) {
+        if (![PanelMemoryProbe]::Adjusted($app.Id, $form.Handle, $form.Tag)) { throw "Invalid layer on $($form.Text) during $phase" }
+    }
+    $sample = Get-DimmerMemory "$build $phase"
+    if ($visible -and $sample -match '\s1 processes\s') { throw 'Missing WebView2 descendants' }
+    Write-Host $sample
+}
+
+function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
+    $clock = [Stopwatch]::StartNew()
+    if (!$signal.Set()) { throw 'Activation failed' }
+    $panel = Wait-Probe 'both visible and enabled WebView2 sliders at 50% and 125%' {
+        $h = [PanelMemoryProbe]::Panel($app.Id)
+        if ($h -eq [IntPtr]::Zero) { return }
+        $doc = [AutomationElement]::FromHandle($h).FindFirst([TreeScope]::Descendants, $documentQuery)
+        if (!$doc) { return }
+        $found = @{}
+        foreach ($slider in $doc.FindAll([TreeScope]::Descendants, $sliderQuery)) {
+            $s = $slider.Current
+            if (!$levels.ContainsKey($s.Name) -or !$s.IsEnabled -or $s.IsOffscreen -or $s.BoundingRectangle.Width -le 0) { continue }
+            $range = $null
+            if ($slider.TryGetCurrentPattern([RangeValuePattern]::Pattern, [ref]$range) -and $range.Current.Value -eq $levels[$s.Name]) {
+                $found[$s.Name] = $true
+            }
+        }
+        if ($found.Count -eq 2) { return $h }
+    }
+    Write-Host "PAIR build=$build phase=$phase hidden_ms=$hiddenMs interactive_ms=$($clock.ElapsedMilliseconds)"
+    Wait-Fixture 1000
+    Measure-Pair $phase $true
+    return $panel
+}
+
+function Invoke-PanelAction([IntPtr]$panel, [string]$action) {
+    $query = [PropertyCondition]::new([AutomationElement]::NameProperty, $action)
+    $button = [AutomationElement]::FromHandle($panel).FindFirst([TreeScope]::Descendants, $query)
+    $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+}
+
+$documentQuery = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Document)
+$sliderQuery = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Slider)
+$forms = @()
+$levels = @{}
+try {
+    foreach ($level in 50,125) {
+        $form = [Form]::new()
+        $forms += $form
+        $form.Tag = $level
+        $form.Text = "Panel memory $level%"
+        $form.StartPosition = 'Manual'
+        $form.SetBounds(20, 20 + ($forms.Count - 1) * 210, 280, 190)
+        $label = [Label]::new()
+        $label.Dock = 'Fill'
+        $label.TextAlign = 'MiddleCenter'
+        $label.Text = "Keep this window at $level% while the panel is hidden."
+        $form.Controls.Add($label)
+        $form.Show()
+        $levels["$([Process]::GetCurrentProcess().ProcessName) $([char]0x2014) $($form.Text)"] = $level
+    }
+    foreach ($build in $Builds) {
+        $exe = (Resolve-Path "$PSScriptRoot\..\..\artifacts\$build\WindowDimmer.exe").Path
+        $signal = $null
+        $app = Start-Process -FilePath $exe -ArgumentList '--background' -PassThru -WindowStyle Hidden
+        try {
+            $signal = Wait-Probe 'activation signal' {
+                try { [Threading.EventWaitHandle]::OpenExisting('Local\WindowDimmer.Open.v1') }
+                catch [Threading.WaitHandleCannotBeOpenedException] {}
+            }
+            Wait-Fixture 6000
+            Get-DimmerMemory "$build tray"
+            foreach ($form in $forms) {
+                $form.Activate()
+                Wait-Fixture 100
+                [PanelMemoryProbe]::Adjust($app.Id, $form.Handle, $form.Tag)
+                $null = Wait-Probe $form.Text { [PanelMemoryProbe]::Adjusted($app.Id, $form.Handle, $form.Tag) }
+            }
+            Wait-Fixture 1500
+            Measure-Pair 'adjusted' $false
+            $panel = Open-Pair 'first'
+            foreach ($seconds in 3,50) {
+                Invoke-PanelAction $panel 'Hide to tray'
+                $null = Wait-Probe 'hidden panel' { [PanelMemoryProbe]::Panel($app.Id) -eq [IntPtr]::Zero }
+                $hidden = [Stopwatch]::StartNew()
+                Wait-Fixture ($seconds * 1000)
+                Measure-Pair "hidden $($seconds)s" $false
+                $phase = if ($seconds -eq 3) { 'hot' } else { 'idle' }
+                $panel = Open-Pair $phase $hidden.ElapsedMilliseconds
+            }
+            Invoke-PanelAction $panel 'Quit Window Dimmer'
+            if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw "Quit failed for $build" }
+        } finally {
+            if ($signal) { $signal.Dispose() }
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            $app.Dispose()
+        }
+    }
+} finally {
+    foreach ($form in $forms) { $form.Dispose() }
+}

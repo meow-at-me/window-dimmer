@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -130,6 +130,7 @@ jobs:
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
+           || inputs.suite == 'pair' && '["forward","reverse"]'
            || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
@@ -339,6 +340,23 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Sliders.ps1 -Stage ${{ matrix.mode }}
+      - name: Prepare both packages for the two-window memory comparison
+        if: inputs.suite == 'pair'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.2 --pattern WindowDimmer.exe --dir artifacts/previous
+          if ((Get-FileHash '.\artifacts\previous\WindowDimmer.exe').Hash -ne '8858ffc7d721638424ffc8a89ac4ff655929378744e51f61e4160a3b95c407b8') { throw 'Bad baseline' }
+          .\build.ps1 -UseBuiltPanel -SkipInstaller
+      - name: Check memory and interactive reopen with a dimmed and a brightened window
+        if: inputs.suite == 'pair'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_ORDER: ${{ matrix.mode }}
+        run: |
+          $order = 'previous','release'
+          if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
+          .\experiments\qa\PanelMemory.ps1 -Builds $order
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:
