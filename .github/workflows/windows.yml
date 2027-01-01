@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -204,6 +204,11 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Panels.ps1
+      - name: Compare native window retention and disposal after hiding
+        if: inputs.suite == 'panelidle'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Compare-Panels.ps1 -IdleTrial
       - name: Restore and first-pixel validation
         if: inputs.suite == 'frames'
         run: |

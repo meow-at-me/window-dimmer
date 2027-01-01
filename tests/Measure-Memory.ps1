@@ -6,11 +6,12 @@ param(
     [ValidateRange(1,20)][int] $Cycles = 1,
     [switch] $Startup,
     [switch] $CheckNative,
+    [switch] $CheckIdle,
     [switch] $Automate
 )
 
 $ErrorActionPreference='Stop'
-if ($CheckNative -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted')) {
+if (($CheckNative -or $CheckIdle) -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted')) {
     throw 'The native settings test requires a disposable hosted runner.'
 }
 function Get-DimmerMemory([string]$phase) {
@@ -59,6 +60,7 @@ function Find-DimmerControl([string]$name) {
             foreach ($win in $windows) {
                 if ($win.Current.Name -eq 'Window Dimmer' -and $win.Current.BoundingRectangle.Width -gt 100) {
                     foreach ($control in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,$query)) {
+                        if ($CheckIdle -and $name -eq 'Slider' -and $control.Current.Name -notlike '*Panel benchmark*') { continue }
                         if ($control.Current.IsEnabled -and !$control.Current.IsOffscreen -and
                             $control.Current.BoundingRectangle.Width -gt 0) {return $control}
                     }
@@ -75,6 +77,19 @@ function Find-DimmerControl([string]$name) {
 
 function Invoke-DimmerButton($button){
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Test-DimmerLevel([int]$set = 0) {
+    $slider = Find-DimmerControl 'Slider'
+    $value = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($set) {
+        $value.SetValue($set)
+        Start-Sleep -Milliseconds 300
+    }
+    $expected = if ($set) { $set } else { 125 }
+    if ($value.Current.Value -ne $expected) { throw 'Adjusted fixture lost its level' }
+    $app.Refresh()
+    Write-Host "RETAINED level=$expected handles=$($app.HandleCount) panel=$($app.MainWindowHandle)"
 }
 
 function Show-DimmerPanel {
@@ -118,19 +133,25 @@ try {
     Get-DimmerMemory 'Tray'
     for ($i=1;$i -le $Cycles;$i++){
         $hide=Show-DimmerPanel
+        if ($CheckIdle) {
+            if ($i -eq 1) { Test-DimmerLevel 125 } else { Test-DimmerLevel }
+        }
         Start-Sleep -Seconds 1
         Get-DimmerMemory "Open $i"
         Invoke-DimmerButton $hide
+        $hide=$null
         Start-Sleep -Seconds 3
         Get-DimmerMemory "Hidden 3s"
         Start-Sleep -Seconds ($Wait - 3)
         Get-DimmerMemory "Hidden $($Wait)s"
     }
     $last=Show-DimmerPanel
+    if ($CheckIdle) { Test-DimmerLevel }
     Invoke-DimmerButton $last
     Start-Sleep -Milliseconds 400
     Write-Host 'Quick reopen'
     $null=Show-DimmerPanel
+    if ($CheckIdle) { Test-DimmerLevel; Test-DimmerLevel 100 }
     if ($CheckNative) {
         $startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'Window Dimmer.lnk'
         $startupBefore = Test-Path -LiteralPath $startupLink
