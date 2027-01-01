@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, stress, apps, soak]
+        options: [checks, compare, frames, stress, apps, soak]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -152,6 +152,13 @@ jobs:
             }
           }
           if ($failed.Count) { throw "Failed comparisons $failed" }
+      - name: Restore and first-pixel validation
+        if: inputs.suite == 'frames'
+        run: |
+          foreach ($suite in '--restore','--latency','--probe') {
+            dotnet run --project tests -c Release --no-build -- $suite
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Stress test
         if: inputs.suite == 'stress'
         run: |

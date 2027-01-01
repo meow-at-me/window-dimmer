@@ -15,6 +15,7 @@ internal sealed class Lightness : IDisposable
     [DllImport("Magnification.dll")] private static extern bool MagSetWindowSource(nint window, Rect source);
     [DllImport("Magnification.dll")] private static extern bool MagSetColorEffect(nint window, [In] float[] matrix);
     [DllImport("user32.dll")] private static extern bool InvalidateRect(nint window, nint rect, bool erase);
+    [DllImport("user32.dll")] private static extern bool UpdateWindow(nint window);
 
     private static bool _initialized;
     private const uint SizeHidden = NoZOrder | NoActivate | 0x8; // SWP_NOREDRAW until source is bound
@@ -91,6 +92,10 @@ internal sealed class Lightness : IDisposable
         }
         return true;
     }
+
+    // On restore the control was invalidated while its host was still hidden.
+    // Paint the pending update before draining other window events.
+    public void Present() => UpdateWindow(_control);
 
     public void Stop() => _redraw.Stop();
 

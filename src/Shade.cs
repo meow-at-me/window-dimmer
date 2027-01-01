@@ -138,6 +138,7 @@ internal sealed class Shade : IDisposable
         _last = frame;
         _square = square;
         _dpi = dpi;
+        if (!visible) _lightness?.Present();
     }
 
     private void Clip(nint target, Rect rect, bool square, uint dpi)
