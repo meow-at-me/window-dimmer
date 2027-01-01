@@ -59,8 +59,11 @@ public static class PanelMemoryProbe {
             !PostMessage(listener, 0x0312, (IntPtr)(0x4d00 + index), (IntPtr)(((0x21 + index) << 16) | 3)))
             throw new InvalidOperationException("The app hotkey listener is unavailable.");
     }
+    static Rect restoreBounds;
     public static IntPtr RestoreLayer(int pid, IntPtr fixture) {
-        if (!Adjusted(pid, fixture, 125)) throw new InvalidOperationException("Missing 125% layer");
+        if (!Adjusted(pid, fixture, 125) || DwmGetWindowAttribute(fixture, 9, out restoreBounds, 16) != 0)
+            throw new InvalidOperationException("Missing 125% layer");
+        FlushAndCheck(fixture);
         return GetWindow(fixture, 3);
     }
     public static void ShowFixture(IntPtr fixture, bool restore) {
@@ -73,14 +76,20 @@ public static class PanelMemoryProbe {
             !GetWindowDisplayAffinity(layer, out var affinity) || affinity != 0x11)
             throw new InvalidOperationException("Lost layer or capture exclusion");
         if (!restore) return IsIconic(h) && !IsWindowVisible(layer);
-        return !IsIconic(h) && GetWindow(h, 3) == layer && Adjusted(pid, h, 125);
+        return !IsIconic(h) && GetWindow(h, 3) == layer && Adjusted(pid, h, 125) &&
+            DwmGetWindowAttribute(h, 9, out Rect r, 16) == 0 && r.Equals(restoreBounds);
     }
     public static void FlushAndCheck(IntPtr h) {
         Marshal.ThrowExceptionForHR(DwmFlush());
         Marshal.ThrowExceptionForHR(DwmGetWindowAttribute(h, 9, out Rect r, 16));
         long middle = (uint)((r.Left + r.Right) / 2) | ((long)((r.Top + r.Bottom) / 2) << 32);
-        if (GetAncestor(WindowFromPoint(middle), 2) != h)
-            throw new InvalidOperationException("Another window covered the restored target");
+        var hit = GetAncestor(WindowFromPoint(middle), 2);
+        if (hit != h) {
+            var name = new StringBuilder(64);
+            GetClassName(hit, name, name.Capacity);
+            throw new InvalidOperationException($"Covered fixture ({r.Left},{r.Top},{r.Right},{r.Bottom}), " +
+                $"original={r.Equals(restoreBounds)} hit={name} sameProcess={Owned(hit, Environment.ProcessId)}");
+        }
     }
     public static bool Adjusted(int pid, IntPtr fixture, int level) {
         IntPtr shade = GetWindow(fixture, 3); // GW_HWNDPREV
@@ -193,8 +202,8 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
     $hide = @()
     $align = @()
     $flush = @()
+    $due = 80L
     for ($i = 0; $i -lt 40; $i++) {
-        $due = 80 + 250 * $i
         # The first minimize occurs before the panel starts, so a blocked
         # dispatcher cannot hide a slow first restore in the minimize time.
         foreach ($restore in $false, $true) {
@@ -219,6 +228,9 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
             [PanelMemoryProbe]::RequireForeground($focus)
             if (![PanelMemoryProbe]::Reached($app.Id, $fixture, $layer, $true)) { throw 'Layer changed during composition' }
             Write-Host "RESTORE-STEP start_ms=$start align_ms=$($align[-1]) dwm_ms=$($flush[-1])"
+            # Keep slow trials in the results. Don't try to catch up by
+            # minimizing and restoring again within the same compositor frame.
+            $due = [Math]::Max($due + 250, $clock.ElapsedMilliseconds + 165)
         }
     }
     foreach ($name in 'hide','align','flush') {
