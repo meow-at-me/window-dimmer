@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup, indicator, loading, typing]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup, indicator, loading, typing, worker]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -134,6 +134,7 @@ jobs:
            || inputs.suite == 'pair' && '["forward","reverse"]'
            || inputs.suite == 'startup' && '["previous","release"]'
            || inputs.suite == 'loading' && '["current","defer","prepared"]'
+           || inputs.suite == 'worker' && '["current","worker","default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'heap' && '["pair-forward","pair-reverse","input-0","input-6","input-9"]'
            || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
@@ -213,14 +214,19 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Measure-Gpu.ps1 -Cover
       - name: Real desktop input into a disposable text editor
-        if: contains(fromJSON('["live","menu","dispatch","typing"]'), inputs.suite)
+        if: contains(fromJSON('["live","menu","dispatch","typing"]'), inputs.suite) || (inputs.suite == 'worker' && matrix.mode != 'worker' && matrix.mode != 'current')
         timeout-minutes: 12
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_CHORD: ${{ inputs.suite == 'dispatch' && 'default' || matrix.mode }}
           COMPARE_QUEUE: ${{ inputs.suite == 'dispatch' }}
           DIMMER_LOAD_KEYS: ${{ inputs.suite == 'typing' }}
+          DIMMER_WORKER: ${{ inputs.suite == 'worker' }}
         run: |
+          if ($env:DIMMER_WORKER -eq 'true') {
+            . .\experiments\performance\worker\Worker.ps1
+            Set-WorkerTrial -Base $env:GITHUB_WORKSPACE
+          }
           if ($env:DIMMER_LOAD_KEYS -eq 'true') {
             $env:DIMMER_LOAD_READY_EVENT = 'Local\WindowDimmer.PanelReady.QA'
             $hostCode = Get-Content src/DimmerPanel.cs -Raw
@@ -394,11 +400,11 @@ jobs:
           if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
           .\experiments\qa\PanelMemory.ps1 -Builds $order
       - name: Locate the first panel delay on a fresh desktop and a second launch
-        if: inputs.suite == 'startup' || inputs.suite == 'loading'
+        if: inputs.suite == 'startup' || inputs.suite == 'loading' || (inputs.suite == 'worker' && (matrix.mode == 'worker' || matrix.mode == 'current'))
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_BUILD: ${{ matrix.mode }}
-          DIMMER_LOADING: ${{ inputs.suite == 'loading' }}
+          DIMMER_LOADING: ${{ inputs.suite != 'startup' }}
         run: |
           . .\experiments\qa\PanelStart.ps1
           if ($env:DIMMER_BUILD -eq 'previous') {
@@ -409,6 +415,10 @@ jobs:
             Copy-Item previous/artifacts/release/WindowDimmer.exe $dir.FullName
           } else {
             Set-PanelTrace -Base $env:GITHUB_WORKSPACE
+            if ($env:DIMMER_BUILD -eq 'worker') {
+              . .\experiments\performance\worker\Worker.ps1
+              Set-WorkerTrial -Base $env:GITHUB_WORKSPACE
+            }
             if ($env:DIMMER_BUILD -in 'defer','prepared') {
               $hostCode = Get-Content src/App.xaml.cs -Raw
               $trial = if ($env:DIMMER_BUILD -eq 'defer') {
