@@ -323,7 +323,9 @@ internal sealed class DimmerPanel : Window
         foreach (var target in active)
             if (!_rowIds.ContainsKey(target)) _rowIds.Add(target, ++_nextRowId);
         Fit();
-        Push();
+        // Open resumes the hidden browser and sends the complete list in
+        // LoadBrowser. Avoid serializing the same titles and icons twice.
+        if (IsVisible || _basic != null) Push();
     }
 
     private string? IconFor(string? path)

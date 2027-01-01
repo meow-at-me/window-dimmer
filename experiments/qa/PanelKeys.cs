@@ -211,29 +211,33 @@ internal static partial class Program
             // Reopen a suspended browser with the brightness changed while hidden.
             // Count complete nonempty lists on the receiving side, excluding the
             // privacy clear sent on hide and all incremental updates.
-            Eval("life.lists = []");
-            List<double> open = [];
-            long allocated = 0;
             const int cycles = 12;
-            for (int i = 0; i < cycles; ++i)
+            foreach (int hidden in new[] { 200, 0 })
             {
-                int next = i % 2 == 0 ? 70 : 75;
-                panel.Hide();
-                Pump(200);
-                controller.Set(target, next);
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                long start = Stopwatch.GetTimestamp();
-                panel.Open();
-                allocated += GC.GetAllocatedBytesForCurrentThread() - before;
-                open.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-                Check(ReferenceEquals(panel.Web, web) && !panel.IsActive, "reuse nonactivating browser");
-                Verify(next, 95);
+                Eval("life.lists = []");
+                List<double> open = [];
+                long allocated = 0;
+                for (int i = 0; i < cycles; ++i)
+                {
+                    int next = i % 2 == 0 ? 70 : 75;
+                    panel.Hide();
+                    if (hidden != 0) Pump(hidden);
+                    controller.Set(target, next);
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    panel.Open();
+                    allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                    open.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    Check(ReferenceEquals(panel.Web, web) && !panel.IsActive, "reuse nonactivating browser");
+                    Verify(next, 95);
+                }
+                var lists = JsonSerializer.Deserialize<int[][]>(Eval("life.lists"))!;
+                Console.WriteLine($"LIFECYCLE reopens={cycles} hidden-ms={hidden} lists={lists.Length} managed-bytes/open={allocated / cycles}");
+                Report("panel synchronous reopen", open);
+                Check(lists.Length == cycles && lists.Select((v, i) =>
+                    v.Length == 2 && v[0] == (i % 2 == 0 ? 70 : 75) && v[1] == 95).All(ok => ok),
+                    "each reopen delivered exactly one current window list");
             }
-            var lists = JsonSerializer.Deserialize<int[][]>(Eval("life.lists"))!;
-            Console.WriteLine($"LIFECYCLE reopens={cycles} lists={lists.Length} managed-bytes/open={allocated / cycles}");
-            Report("panel synchronous reopen", open);
-            Check(lists.Length >= cycles && lists.All(v => v.Length == 2 && v[1] == 95),
-                "all delivered lists include both window levels");
             controller.Reset();
             Verify(100, 100);
         }
