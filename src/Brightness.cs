@@ -9,6 +9,7 @@ namespace WindowDimmer;
 internal sealed class Brightness : IDisposable
 {
     internal const int Maximum = 150;
+    private static readonly TimeSpan ActiveInterval = TimeSpan.FromMilliseconds(260);
     private readonly Dictionary<Target, Shade> _shades = new();
     private readonly Func<nint, bool> _exclude;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
@@ -30,7 +31,7 @@ internal sealed class Brightness : IDisposable
     {
         _exclude = exclude ?? ExcludeOwnLayer;
         _callback = OnWindowEvent;
-        _repair = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(260) };
+        _repair = new DispatcherTimer(DispatcherPriority.Background) { Interval = ActiveInterval };
         _repair.Tick += (_, _) => Refresh();
     }
 
@@ -130,7 +131,16 @@ internal sealed class Brightness : IDisposable
     public void SetPaused(bool value)
     {
         Paused = value;
+        if (!value) _repair.Interval = ActiveInterval;
         Refresh();
+        // While explicitly paused only missed destroy events need repair.
+        // Resume always refreshes synchronously, including capture protection.
+        if (Paused)
+        {
+            _repair.Interval = TimeSpan.FromSeconds(1);
+            foreach (var layer in _shades.Values)
+                if (IsWindowVisible(layer.Handle)) { _repair.Interval = ActiveInterval; break; }
+        }
         Changed?.Invoke();
     }
 
@@ -244,6 +254,7 @@ internal sealed class Brightness : IDisposable
         _shades.Clear();
         _tracked = null;
         Paused = false;
+        _repair.Interval = ActiveInterval;
         if (Warning.Length != 0) Warn("");
         Changed?.Invoke();
     }

@@ -175,6 +175,14 @@ internal sealed class Shortcuts : IDisposable
             delta = 5 * _steps.Take(target, wheelDelta);
             if (delta == 0) return true;
         }
+        QueueChange(target, delta);
+        return true;
+    }
+
+    // A precision wheel may send many fragments per step. Allocate the
+    // captured callback only after a full step or middle click is ready.
+    private void QueueChange(Target target, int delta)
+    {
         int revision = _revision;
         // The hook has already received the wheel event. Queue the adjustment
         // asynchronously ahead of repeated magnifier paints. Never wait here.
@@ -182,7 +190,6 @@ internal sealed class Shortcuts : IDisposable
         {
             if (_enabled && revision == _revision && target.Alive) _change(target, delta);
         });
-        return true;
     }
 
     private void StopMouse()

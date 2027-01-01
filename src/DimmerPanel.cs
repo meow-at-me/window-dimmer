@@ -51,6 +51,7 @@ internal sealed class DimmerPanel : Window
     private bool _ready, _settingsOpen, _login, _pending;
     private bool _keysReady = true, _wheelReady = true;
     private bool _positioned;
+    private bool? _appliedDark;
     private string _warning = "", _shortcuts = "";
     internal event Action? SettingsChanged;
     internal event Action? ExitRequested;
@@ -177,10 +178,13 @@ internal sealed class DimmerPanel : Window
 
     private void ApplyAppearance()
     {
-        Palette.Apply(this, _settings.Theme);
+        bool useDark = Palette.IsDark(_settings.Theme);
+        if (_appliedDark == useDark) return;
+        Palette.Apply(this, useDark ? Appearance.Dark : Appearance.Light);
+        _appliedDark = useDark;
         SetResourceReference(BackgroundProperty, "Canvas");
         var handle = new WindowInteropHelper(this).Handle;
-        int dark = Palette.IsDark(_settings.Theme) ? 1 : 0, round = 2;
+        int dark = useDark ? 1 : 0, round = 2;
         Native.DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
         Native.DwmSetWindowAttribute(handle, 33, ref round, sizeof(int));
     }
@@ -307,8 +311,14 @@ internal sealed class DimmerPanel : Window
         // Keep rows stable while open even when the foreground window changes.
         var current = _windows();
         if (ifChanged && _items.SequenceEqual(current)) { Fit(); return; }
-        var indices = _items.Select((w, i) => (w.Target, i)).ToDictionary(x => x.Target, x => x.i);
-        var ordered = current.OrderBy(w => indices.GetValueOrDefault(w.Target, int.MaxValue)).ToList();
+        // There is no prior order to preserve on first open or after hiding.
+        List<WindowItem> ordered;
+        if (_items.Count == 0) ordered = [.. current];
+        else
+        {
+            var indices = _items.Select((w, i) => (w.Target, i)).ToDictionary(x => x.Target, x => x.i);
+            ordered = current.OrderBy(w => indices.GetValueOrDefault(w.Target, int.MaxValue)).ToList();
+        }
         if (ifChanged && _items.SequenceEqual(ordered)) { Fit(); return; }
         _items = ordered;
         if (_icons.Count != 0)
