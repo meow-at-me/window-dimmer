@@ -118,12 +118,17 @@ internal static partial class Program
                 Check(Math.Abs(expected - original * level / 100d) < 5, $"probe level {level}% = {expected}");
                 int earlyOriginal = 0, earlyOther = 0, missed = 0;
                 List<double> times = [];
-                for (int i = 0; i < 30; i++)
+                for (int i = 0; i < 60; i++)
                 {
                     RequestShow(hwnd, 6);
                     SpinUntil(() => IsIconic(hwnd) && !IsWindowVisible(controller.Overlay(target)), "probe minimize");
                     Pump(30);
                     if (Pixel() != -1) throw new InvalidOperationException("Fixture still visible after minimize");
+                    // The final 30 trials repaint a different gray on restore.
+                    // A magnifier replaying its previous texture will miss this target.
+                    int sample = i >= 30 && i % 2 == 0 ? 96 : original;
+                    if (i >= 30) SendMessage(hwnd, 0x8005, sample, 0);
+                    int adjusted = (int)Math.Round(sample * level / 100d);
                     using var ready = new ManualResetEventSlim();
                     using var start = new ManualResetEventSlim();
                     int first = -1;
@@ -138,7 +143,7 @@ internal static partial class Program
                             int value = Pixel();
                             if (value < 0) continue;
                             if (first < 0) first = value;
-                            if (Math.Abs(value - expected) <= 4) { delay = watch.Elapsed.TotalMilliseconds; break; }
+                            if (Math.Abs(value - adjusted) <= 4) { delay = watch.Elapsed.TotalMilliseconds; break; }
                         }
                     });
                     ready.Wait();
@@ -151,15 +156,19 @@ internal static partial class Program
                         missed++;
                     else
                     {
-                        if (Math.Abs(first - original) <= 4) earlyOriginal++;
-                        else if (Math.Abs(first - expected) > 4) earlyOther++;
+                        if (Math.Abs(first - sample) <= 4) earlyOriginal++;
+                        else if (Math.Abs(first - adjusted) > 4) earlyOther++;
                         times.Add(delay);
                     }
                     Pump(16);
+                    if (i % 30 != 29) continue;
+                    string series = i < 30 ? "unchanged" : "changed";
+                    Console.WriteLine($"PROBE {level}% {series} original-first={earlyOriginal} other-first={earlyOther} inconclusive={missed} of 30");
+                    if (times.Count > 0) Report($"restore to adjusted pixel {level}% {series}", times);
+                    Check(missed == 0, "all first-pixel samples distinguishable");
+                    earlyOriginal = earlyOther = missed = 0;
+                    times.Clear();
                 }
-                Console.WriteLine($"PROBE {level}% original-first={earlyOriginal} other-first={earlyOther} inconclusive={missed} of 30");
-                if (times.Count > 0) Report($"restore to adjusted pixel {level}%", times);
-                Check(missed == 0, "all first-pixel samples distinguishable");
                 controller.Reset();
             }
         }

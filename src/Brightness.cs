@@ -180,7 +180,7 @@ internal sealed class Brightness : IDisposable
             RefreshOne(target, false);
 
         // Reordering and foreground changes can affect multiple layers.
-        if (type is 3 or 0x8004) target = default;
+        if (type is 3 or 0x8004 || (target == default && type is 0x8002 or 0x8003)) target = default;
         else if (target == default) return;
         if (_pending)
         {

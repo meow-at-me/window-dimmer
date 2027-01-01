@@ -14,14 +14,21 @@ internal static partial class Program
     // Separate process so WinEvent tracking sees real out-of-process move events.
     private static void LatencyTarget()
     {
+        int gray = 128;
         WindowProc proc = (hwnd, message, w, l) =>
         {
+            if (message == 0x8005)
+            {
+                gray = w == 96 ? 96 : 128;
+                InvalidateRect(hwnd, 0, false);
+                return 0;
+            }
             if (message != 15) return DefWindowProc(hwnd, message, w, l);
             var dc = GetDC(hwnd);
             try
             {
                 using var g = System.Drawing.Graphics.FromHdc(dc);
-                g.Clear(System.Drawing.Color.Gray);
+                g.Clear(System.Drawing.Color.FromArgb(gray, gray, gray));
                 g.FillRectangle(System.Drawing.Brushes.Black, 45, 32, 8, 16);
                 g.FillRectangle(System.Drawing.Brushes.White, 53, 32, 8, 16);
                 g.DrawString("Restore sample 0123456789", System.Drawing.SystemFonts.DefaultFont,
