@@ -45,7 +45,8 @@ internal static partial class Program
     private static (int First, int Second) WheelModifiers => Chord switch
     {
         "alt-shift" => (0x12, 0x10),
-        "ctrl-shift" => (0x11, 0x10),
+        "default" or "unbound-ctrl" => (0x11, 0x10),
+        "shift-ctrl" => (0x10, 0x11),
         _ => (0x10, 0x12)
     };
 
@@ -65,9 +66,14 @@ internal static partial class Program
         }
         if (Running()) throw new InvalidOperationException("Expected a clean desktop without a running instance.");
 
-        bool unbound = Chord == "unbound";
-        var settings = new Settings { Wheel = unbound ? Mods.None : Chord == "ctrl-shift" ? Mods.CtrlShift : Mods.AltShift };
-        Check(settings.Save(), $"isolated settings for {Chord}");
+        bool unbound = Chord is "unbound" or "unbound-ctrl";
+        if (Chord == "default")
+            Check(Settings.Load().Wheel == Mods.CtrlShift, "fresh profile uses Ctrl + Shift");
+        else
+        {
+            var settings = new Settings { Wheel = unbound ? Mods.None : Chord == "shift-ctrl" ? Mods.CtrlShift : Mods.AltShift };
+            Check(settings.Save(), $"isolated settings for {Chord}");
+        }
         using var editor = new InputEditor { Text = "Dimmer input fixture", Width = 640, Height = 360,
             StartPosition = Forms.FormStartPosition.CenterScreen, TopMost = true };
         using var field = new Forms.TextBox { Multiline = true, Dock = Forms.DockStyle.Fill };

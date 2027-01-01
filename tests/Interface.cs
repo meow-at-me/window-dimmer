@@ -30,7 +30,9 @@ internal static partial class Program
             var prefs = new Settings { Theme = Appearance.Dark, Wheel = Mods.CtrlShift, Keys = Mods.None, ShowLevel = false };
             Check(prefs.Save(path) && Settings.Load(path) is { Theme: Appearance.Dark, Wheel: Mods.CtrlShift, Keys: Mods.None, ShowLevel: false }, "settings round trip");
             File.WriteAllText(path, @"{""Wheel"":1}");
-            Check(Settings.Load(path).Wheel == Mods.AltShift, "unsafe single modifier rejected");
+            Check(Settings.Load(path).Wheel == Mods.CtrlShift, "unsafe single modifier rejected");
+            prefs.Wheel = Mods.AltShift;
+            Check(prefs.Save(path) && Settings.Load(path).Wheel == Mods.AltShift, "saved wheel choice survives upgrade");
             File.WriteAllText(path, "broken");
             Check(Settings.Load(path).ShowLevel, "invalid file fallback");
         }

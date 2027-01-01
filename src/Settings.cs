@@ -22,7 +22,9 @@ internal sealed class Settings
         Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.DoNotVerify),
         "Window Dimmer.lnk");
     public Appearance Theme { get; set; } = Appearance.System;
-    public Mods Wheel { get; set; } = Mods.AltShift;
+    // Shift followed by Alt can open the foreground app's system menu, even
+    // without a wheel hook. Keep explicit saved choices when loading settings.
+    public Mods Wheel { get; set; } = Mods.CtrlShift;
     public Mods Keys { get; set; } = Mods.CtrlAlt;
     public bool ShowLevel { get; set; } = true;
 

@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, trace, tuning]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -111,7 +111,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]' || inputs.suite == 'live' && '["shift-alt","alt-shift","ctrl-shift","unbound"]' || '["normal"]') }}
+        mode: >-
+          ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]'
+           || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
+           || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
+           || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
     steps:
       - uses: actions/checkout@v6
@@ -156,7 +160,7 @@ jobs:
           }
           if ($failed.Count) { throw "Failed comparisons $failed" }
       - name: Real desktop input into a disposable text editor
-        if: inputs.suite == 'live'
+        if: inputs.suite == 'live' || inputs.suite == 'menu'
         timeout-minutes: 7
         env:
           DIMMER_RUNNER: ${{ runner.environment }}

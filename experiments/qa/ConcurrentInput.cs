@@ -67,7 +67,7 @@ internal static partial class Program
             var work = Monitor(MonitorFromWindow(a, 2)).Work;
             int width = Math.Min(520, (work.Width - 60) / 2);
             Check(width >= 220 && SetWindowPos(a, 0, work.Left + 16, work.Top + 32, width, 300, NoActivate | NoZOrder) &&
-                SetWindowPos(b, NotTopmost, work.Left + width + 36, work.Top + 32, width, 240, NoActivate),
+                SetWindowPos(b, Chord == "shift-ctrl" ? NotTopmost : Topmost, work.Left + width + 36, work.Top + 32, width, 240, NoActivate),
                 "two non-overlapping fixtures without activation");
             void OriginalSources()
             {
@@ -79,7 +79,13 @@ internal static partial class Program
                 Poll();
                 var rect = Frame(window);
                 var p = new Point(rect.Left + 48, rect.Top + 72);
-                if (GetAncestor(WindowFromPoint(p), 2) != window) throw new InvalidOperationException("Fixture covered.");
+                nint hit = GetAncestor(WindowFromPoint(p), 2);
+                if (hit != window)
+                {
+                    GetWindowThreadProcessId(hit, out var pid);
+                    Console.WriteLine($"COVER hit={ClassOf(hit)} dimmer={pid == app.Id} editor={hit == a} a={Frame(a)} b={Frame(b)}");
+                    throw new InvalidOperationException("Fixture covered.");
+                }
                 Forms.Cursor.Position = new System.Drawing.Point(p.X, p.Y);
             }
             static LivePacket Key(int vk, bool up = false) => new()

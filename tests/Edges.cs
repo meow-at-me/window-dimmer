@@ -189,7 +189,7 @@ internal static partial class Program
         string file = Path.Combine(folder.FullName, "prefs.json");
         try
         {
-            Expect(Settings.Load(file).Wheel == Mods.AltShift, "first run without settings");
+            Expect(Settings.Load(file).Wheel == Mods.CtrlShift, "first run without settings");
             foreach (var pair in new Dictionary<string, string>
             {
                 ["empty"] = "", ["truncated"] = "{\"Wheel\":", ["null"] = "null", ["array"] = "[1,2]",
@@ -199,12 +199,12 @@ internal static partial class Program
             {
                 File.WriteAllText(file, pair.Value);
                 var settings = Settings.Load(file);
-                Expect(settings.Wheel == Mods.AltShift && settings.Keys == Mods.CtrlAlt, "safe defaults for " + pair.Key);
+                Expect(settings.Wheel == Mods.CtrlShift && settings.Keys == Mods.CtrlAlt, "safe defaults for " + pair.Key);
             }
             File.WriteAllText(file, "{\"Theme\":88,\"Wheel\":0,\"Keys\":0,\"ShowLevel\":false}");
             Expect(Settings.Load(file) is { Theme: Appearance.System, Wheel: Mods.None, Keys: Mods.None, ShowLevel: false }, "invalid theme preserves disabled shortcuts");
             File.WriteAllText(file, "{\"Wheel\":\"broken\",\"Keys\":0,\"Theme\":2}");
-            Expect(Settings.Load(file) is { Wheel: Mods.AltShift, Keys: Mods.None, Theme: Appearance.Dark }, "invalid mouse setting preserves valid keys and theme");
+            Expect(Settings.Load(file) is { Wheel: Mods.CtrlShift, Keys: Mods.None, Theme: Appearance.Dark }, "invalid mouse setting preserves valid keys and theme");
             File.WriteAllText(file, "{\"FutureOption\":true,\"Keys\":0}");
             Expect(Settings.Load(file).Keys == Mods.None, "unknown future fields ignored");
             File.WriteAllText(file, "{\"Keys\":0}" + new string(' ', 65536));
@@ -215,7 +215,7 @@ internal static partial class Program
             Expect(prefs.Save(file), "successful save after previous failure");
             using (var locked = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                Expect(Settings.Load(file).Wheel == Mods.AltShift, "locked settings use defaults");
+                Expect(Settings.Load(file).Wheel == Mods.CtrlShift, "locked settings use defaults");
                 Expect(!new Settings().Save(file), "locked preferences do not report success");
             }
             Expect(Settings.Load(file).Wheel == Mods.CtrlAlt, "failed write preserves old preferences");
