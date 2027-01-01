@@ -50,6 +50,7 @@ internal static partial class Program
         void Measure(string state)
         {
             Pump(250);
+            Console.WriteLine($"MEASURE {state}");
             p.Refresh();
             var dwmBefore = CompositorCpu();
             var cpu = p.TotalProcessorTime;

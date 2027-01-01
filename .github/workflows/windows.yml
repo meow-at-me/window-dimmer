@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -136,13 +136,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build tests -c Release
       - uses: actions/checkout@v6
-        if: inputs.suite == 'compare'
+        if: inputs.suite == 'compare' || inputs.suite == 'gpu'
         with:
           ref: 5a984f046a8efb1a24ebe075727e3b4ddf9c0e4a
           path: previous
           persist-credentials: false
       - name: Same harness on 0.1.2 and candidate
-        if: inputs.suite == 'compare'
+        if: inputs.suite == 'compare' || inputs.suite == 'gpu'
         run: |
           Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion
           Write-Host "Battery devices:" @(Get-CimInstance Win32_Battery).Count
@@ -154,6 +154,9 @@ jobs:
           Copy-Item ui/dist previous/ui/dist -Recurse
           dotnet build previous/tests -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compare input, presentation, color and CPU
+        if: inputs.suite == 'compare'
+        run: |
           $failed = @()
           foreach ($suite in '--restore','--latency','--probe','--power') {
             foreach ($build in 'previous/tests','tests') {
@@ -163,6 +166,11 @@ jobs:
             }
           }
           if ($failed.Count) { throw "Failed comparisons $failed" }
+      - name: Sample the harness and compositor across two passes per build
+        if: inputs.suite == 'gpu'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Measure-Gpu.ps1
       - name: Real desktop input into a disposable text editor
         if: inputs.suite == 'live' || inputs.suite == 'menu' || inputs.suite == 'dispatch'
         timeout-minutes: 12
