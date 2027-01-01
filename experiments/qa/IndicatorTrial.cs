@@ -28,6 +28,9 @@ internal static partial class Program
         using var field = new Forms.TextBox { Text = "Test selection", Multiline = true, Dock = Forms.DockStyle.Fill };
         editor.Controls.Add(field);
         editor.Show();
+        // A hidden host process can inherit SW_HIDE on the first ShowWindow.
+        // Focus alone does not prove that the test editor is on the desktop.
+        if (!IsWindowVisible(editor.Handle)) ShowWindow(editor.Handle, 5);
         editor.Activate();
         field.Focus();
         field.Select(5, 9);
@@ -41,6 +44,9 @@ internal static partial class Program
         var initial = Frame(target.Hwnd);
         var center = new Point(initial.Left + initial.Width / 2, initial.Top + initial.Height / 2);
         nint initialHit = WindowFromPoint(center), initialRoot = GetAncestor(initialHit, 2);
+        Check(IsWindowVisible(editor.Handle) && IsWindowVisible(field.Handle) &&
+            initialHit == field.Handle && initialRoot == editor.Handle,
+            "indicator fixture is visible and hit-testable before the first update");
         long last = 0;
         int updates = 0, levelShown = 0;
         void Verify(bool visible, string phase, bool diagnostic = false)
