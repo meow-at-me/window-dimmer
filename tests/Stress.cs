@@ -15,7 +15,9 @@ internal static partial class Program
         using var p = Process.GetCurrentProcess();
         Console.WriteLine($"RESOURCES {phase} commit={p.PrivateMemorySize64 / 1048576d:F1} MiB " +
             $"handles={p.HandleCount} GDI={GetGuiResources(p.Handle, 0)} USER={GetGuiResources(p.Handle, 1)} " +
-            $"managed={GC.GetTotalMemory(false) / 1048576d:F1} MiB");
+            $"managed={GC.GetTotalMemory(false) / 1048576d:F1} MiB " +
+            $"collections={GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)} " +
+            $"pause={GC.GetTotalPauseDuration().TotalMilliseconds:F2}ms");
     }
 
     // Leave the dispatcher asleep between real messages. The ordinary test
@@ -210,6 +212,12 @@ internal static partial class Program
 
     private static void Stress(Brightness controller, Target target, Point point)
     {
+        if (Environment.GetEnvironmentVariable("DOTNET_GCConserveMemory") is string requested)
+        {
+            var value = GC.GetConfigurationVariables().FirstOrDefault(pair =>
+                pair.Key.Contains("ConserveMemory", StringComparison.OrdinalIgnoreCase));
+            Console.WriteLine($"HEAP requested={requested} actual={value.Key}:{value.Value}");
+        }
         _ = System.Windows.Application.Current ?? new System.Windows.Application
             { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         controller.Prepare();

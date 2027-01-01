@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -130,7 +130,7 @@ jobs:
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
-           || inputs.suite == 'pair' && '["forward","reverse"]'
+           || contains(fromJSON('["pair","heap"]'), inputs.suite) && '["forward","reverse"]'
            || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
@@ -357,6 +357,25 @@ jobs:
           $order = 'previous','release'
           if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
           .\experiments\qa\PanelMemory.ps1 -Builds $order
+      - name: Compare managed heap conservation on unchanged packaged builds
+        if: inputs.suite == 'heap'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_ORDER: ${{ matrix.mode }}
+        run: |
+          .\build.ps1 -UseBuiltPanel -SkipInstaller
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $order = '0','6','9'
+          if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
+          foreach ($setting in $order) {
+            Write-Host "HEAP $setting"
+            $env:DOTNET_GCConserveMemory = $setting
+            .\experiments\qa\PanelMemory.ps1 -Builds release
+            foreach ($mode in '--stress','--latency','--restore') {
+              dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll $mode
+              if ($LASTEXITCODE) { throw "Incomplete heap comparison $setting $mode" }
+            }
+          }
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:
