@@ -41,7 +41,8 @@ internal static partial class Program
             Check(Focused(form, field), "external editor has keyboard focus");
         }
         // Give each condition a new background process with no panel yet.
-        foreach (bool switched in new[] { false, true })
+        // Exercise the switch on a fresh WebView2 profile before the control.
+        foreach (bool switched in new[] { true, false })
         {
             const string instance = @"Local\WindowDimmer.Open.v1";
             if (EventWaitHandle.TryOpenExisting(instance, out var previous))
