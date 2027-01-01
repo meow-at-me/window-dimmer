@@ -1,5 +1,9 @@
 # Window Dimmer
 
+> **Experimental branch.** The links below install the published version. This branch is on hold because a restored window can briefly show the wrong brightness above 100%. See [restore and input results](docs/restore-tests.md) for the measurements and limits.
+>
+> **If typing stalls after scrolling**, press `Esc` to close any open menu. In **Settings → Mouse wheel**, select **Ctrl + Shift** or **Off**. Version 0.1.2 starts with **Alt + Shift**. The experimental build defaults to **Ctrl + Shift** and keeps any saved choice.
+
 Dim a bright PDF to 60%, leave a video at 100%, and brighten a dark editor to 125%. Even two windows of the same app can have different levels. Your laptop's display brightness stays where you set it.
 
 **[Download the Windows installer](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer-Setup-x64.msi)** · [Portable EXE](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer.exe) · [Release notes and checksums](https://github.com/meow-at-me/window-dimmer/releases/latest)
@@ -12,7 +16,7 @@ For 64-bit Windows 11 or Windows 10 version 2004 and later. Tested on Windows 11
 
 1. **Choose one download.** For a regular installation, open `WindowDimmer-Setup-x64.msi` and launch **Window Dimmer** from the Start menu. To try it without installing, save `WindowDimmer.exe` in a folder you plan to keep and run it there.
 2. **Open two windows.** In Chrome or Edge, press `Ctrl + N` to open a separate window. Place the two windows side by side.
-3. **Dim just one.** Point at the first window. Hold `Alt + Shift` and scroll down. Each notch lowers its level by 5 percentage points. The other window stays at 100%.
+3. **Dim just one.** Point at the first window. Hold the keys shown at the bottom of the panel and scroll down. Each notch lowers its level by 5 percentage points. The other window stays at 100%.
 4. **Restore it.** Hold the same keys and press the mouse wheel like a button. You can also click the percentage next to the window in the panel.
 5. **Brighten one window.** Scroll up past 100%, or drag the slider past the small vertical mark. Try **120%** on a dark editor. Click its percentage to restore the original picture.
 
@@ -34,11 +38,13 @@ If your laptop brightness is 30%, it stays at 30%. The slider adjusts the image 
 
 ## Controls
 
-| What you want to do | Default control | Which window changes |
+These examples assume **Ctrl + Shift** in **Settings → Mouse wheel**. Use your own modifier pair if you chose a different one.
+
+| What you want to do | Control | Which window changes |
 | --- | --- | --- |
-| Make it darker | `Alt + Shift` + scroll down | The window under the pointer |
-| Make it brighter | `Alt + Shift` + scroll up | The window under the pointer |
-| Restore the original level | `Alt + Shift` + middle-click | The window under the pointer |
+| Make it darker | `Ctrl + Shift` + scroll down | The window under the pointer |
+| Make it brighter | `Ctrl + Shift` + scroll up | The window under the pointer |
+| Restore the original level | `Ctrl + Shift` + middle-click | The window under the pointer |
 | Make it darker or brighter | `Ctrl + Alt + Page Down` or `Ctrl + Alt + Page Up` | The active window |
 | Restore the original level | `Ctrl + Alt + Home` | The active window |
 | Pick a level from the panel | Drag a slider, or focus it with `Tab` and use the arrow keys | The window on that row |
@@ -58,7 +64,7 @@ Each top-level window gets its own level. Switching browser tabs, moving the win
 | --- | --- |
 | **VS Code** | Choose **File → New Window** or press `Ctrl + Shift + N`. Open a file in each window. Find each file title in Window Dimmer and set its slider. All tabs, split editors and the terminal inside one window share its level. |
 | **Obsidian** | Move a note to a new window. The main window and the pop-out each get a slider, even within the same vault. Tabs or split panes within one window share a level. |
-| **PowerPoint** | Dim one presentation to 60% and leave another bright. Starting a slide show opens a separate window at 100%. During the show, point at the slide and use `Alt + Shift` with the mouse wheel. Press `Esc` to end the show. Your editing window keeps its previous level. |
+| **PowerPoint** | Dim one presentation to 60% and leave another bright. Starting a slide show opens a separate window at 100%. During the show, point at the slide and use your mouse wheel shortcut. Press `Esc` to end the show. Your editing window keeps its previous level. |
 | **Word and Excel** | Use the row for the document or workbook you want to dim. You can keep editing while the window is dimmed. Click its percentage in Window Dimmer to restore 100%. |
 
 PowerPoint's windowed and full-screen shows were checked on one display. If you use Presenter View or screen sharing, check what the audience sees before presenting.
@@ -82,7 +88,7 @@ Open the panel and select **Settings** in the upper right.
 | Setting | What it changes |
 | --- | --- |
 | **Appearance** | Choose **System**, **Light**, or **Dark**. System follows your Windows app theme when you open the panel. |
-| **Mouse wheel** | Pick the keys to hold while scrolling or middle-clicking. If `Alt + Shift` changes your input language, try `Ctrl + Alt`. |
+| **Mouse wheel** | Pick the keys to hold while scrolling or middle-clicking. If a pair changes your input language or opens a menu, choose another pair or select **Off**. |
 | **Keyboard** | Choose a modifier pair for Page Up, Page Down and Home. Set either shortcut group to **Off** to free those keys. |
 | **Show brightness indicator** | Show the level briefly over the target when you use a shortcut. The background is 10% transparent. |
 | **Launch at sign-in** | Start in the tray when you sign in. This is off by default. For the portable version, keep the EXE at the same path after turning this on. |
