@@ -215,6 +215,41 @@ internal static partial class Program
                 }
             }
 
+            void Burst()
+            {
+                field.Clear();
+                var expected = new StringBuilder();
+                List<double> tail = [];
+                int current = 120;
+                for (int repeat = 0; repeat < 4; repeat++)
+                {
+                    foreach (int level in new[] { 140, 105, 145, 110, 120 })
+                    {
+                        int step = Math.Sign(level - current);
+                        long sent = 0;
+                        while (current != level)
+                        {
+                            sent = Stopwatch.GetTimestamp();
+                            Wheel(a, step);
+                            current += step * 5;
+                            char c = (char)('a' + expected.Length % 26);
+                            int vk = char.ToUpperInvariant(c);
+                            send([Key(vk), Key(vk, true)]);
+                            expected.Append(c);
+                            if (current != level) Thread.Sleep(12);
+                        }
+                        Await(() => Boost(a, primary, level), $"burst to {level}%");
+                        tail.Add(Stopwatch.GetElapsedTime(sent).TotalMilliseconds);
+                        Await(() => field.TextLength >= expected.Length, "missing burst input");
+                        if (field.Text != expected.ToString() || !Protected(primary) ||
+                            !Protected(secondary) || !Boost(b, secondary, 125))
+                            throw new InvalidOperationException("Burst changed text or the wrong window");
+                    }
+                }
+                Report("burst final notch to native level", tail);
+                Check(expected.Length == 112, "112 burst notches, exact text and all 20 endpoints");
+            }
+
             OriginalSources();
             Measure("typing", false, false);
             secondary = Setup(b, 125);
@@ -222,11 +257,15 @@ internal static partial class Program
             Check(primary != secondary, "independent protected layers");
             Measure("wheel", true, false);
             Measure("wheel and restore", true, true);
+            Burst();
             Check(Protected(primary) && Protected(secondary) && Boost(a, primary, 120) && Boost(b, secondary, 125),
                 "both initial levels and capture exclusions survive nonactivating restores");
             OriginalSources();
             var ui = GetWindowThreadProcessId(primary, out _);
-            Wheel(a, -4);
+            PointAt(a);
+            var (firstKey, secondKey) = WheelModifiers;
+            send([Key(firstKey), Key(secondKey), new LivePacket { MouseFlags = 0x0020 },
+                new LivePacket { MouseFlags = 0x0040 }, Key(secondKey, true), Key(firstKey, true)]);
             Await(() => !IsWindowVisible(primary) && Protected(secondary) && Boost(b, secondary, 125),
                 "Editor back at 100% while second remains at 125%");
             PointAt(b);

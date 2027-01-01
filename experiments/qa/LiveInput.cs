@@ -91,6 +91,8 @@ internal static partial class Program
         editor.Deactivate += (_, _) => lost = true;
         int plainWheel = 0;
         field.MouseWheel += (_, _) => { if (unbound) plainWheel++; else leaked++; };
+        field.MouseDown += (_, e) => { if (e.Button == Forms.MouseButtons.Middle) leaked++; };
+        field.MouseUp += (_, e) => { if (e.Button == Forms.MouseButtons.Middle) leaked++; };
         field.KeyDown += (_, e) =>
         {
             if (e.KeyCode is Forms.Keys.PageUp or Forms.Keys.PageDown or Forms.Keys.Home) leaked++;
