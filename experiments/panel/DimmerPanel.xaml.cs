@@ -30,6 +30,7 @@ internal sealed partial class DimmerPanel : Window
     private readonly Dictionary<string, ImageSource?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private List<WindowItem> _items = [];
     private bool _pending, _settingsOpen, _dark, _saveFailed, _startupFailed;
+    private bool _syncingSwitches;
     private bool _keysReady = true, _wheelReady = true;
     internal event Action? SettingsChanged;
     internal event Action? ExitRequested;
@@ -73,14 +74,12 @@ internal sealed partial class DimmerPanel : Window
             settings.Keys = value;
             SettingsChanged?.Invoke();
         });
-        Indicator.IsChecked = settings.ShowLevel;
-        Indicator.Click += (_, _) => { settings.ShowLevel = Indicator.IsChecked == true; Save(); };
-        SignIn.Click += (_, _) =>
-        {
-            _startupFailed = !Settings.SetAtLogin(SignIn.IsChecked == true);
-            SignIn.IsChecked = Settings.AtLogin();
-            UpdateControls();
-        };
+        // UI Automation can toggle the state without raising Click. Observe the
+        // same state changes for automation, mouse and keyboard exactly once.
+        Indicator.Checked += SwitchChanged;
+        Indicator.Unchecked += SwitchChanged;
+        SignIn.Checked += SwitchChanged;
+        SignIn.Unchecked += SwitchChanged;
 
         brightness.Changed += ScheduleUpdate;
         brightness.Error += OnError;
@@ -144,13 +143,44 @@ internal sealed partial class DimmerPanel : Window
             settings ? Visibility.Collapsed : Visibility.Visible;
         if (settings)
         {
-            SignIn.IsChecked = Settings.AtLogin();
+            SyncSwitches();
             Preferences.ScrollToHome();
             UpdateControls();
             Fit();
         }
         else Reload();
         if (focus) (settings ? Back : Options).Focus();
+    }
+
+    private void SyncSwitches(bool? requestedSignIn = null)
+    {
+        // Opening Settings only reads the current values. Keep the guard in
+        // place through the shell call and any rollback after a failed write.
+        if (_syncingSwitches) return;
+        _syncingSwitches = true;
+        try
+        {
+            if (requestedSignIn is bool enabled) _startupFailed = !Settings.SetAtLogin(enabled);
+            SignIn.IsChecked = Settings.AtLogin();
+            Indicator.IsChecked = _settings.ShowLevel;
+        }
+        finally { _syncingSwitches = false; }
+    }
+
+    private void SwitchChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncingSwitches || !IsVisible || !_settingsOpen || sender != e.OriginalSource ||
+            sender is not CheckBox box || box.IsChecked is not bool value) return;
+        if (box == Indicator && value != _settings.ShowLevel)
+        {
+            _settings.ShowLevel = value;
+            Save();
+        }
+        else if (box == SignIn)
+        {
+            SyncSwitches(value);
+            UpdateControls();
+        }
     }
 
     private void MovePanel(object sender, MouseButtonEventArgs e)

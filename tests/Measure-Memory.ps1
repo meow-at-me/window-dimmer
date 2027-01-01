@@ -132,6 +132,8 @@ try {
     Write-Host 'Quick reopen'
     $null=Show-DimmerPanel
     if ($CheckNative) {
+        $startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'Window Dimmer.lnk'
+        $startupBefore = Test-Path -LiteralPath $startupLink
         $range = (Find-DimmerControl 'Slider').GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
         foreach ($value in 50,125,100) {
             $range.SetValue($value)
@@ -153,6 +155,8 @@ try {
         $toggle.Toggle()
         Start-Sleep -Milliseconds 180
         $saved = Get-Content (Join-Path $env:LOCALAPPDATA 'WindowDimmer\settings.json') -Raw | ConvertFrom-Json
+        Write-Host "NATIVE saved theme=$($saved.Theme) wheel=$($saved.Wheel) keyboard=$($saved.Keys) indicator=$($saved.ShowLevel)"
+        if ($startupBefore -ne (Test-Path -LiteralPath $startupLink)) { throw 'Unexpected login setting change' }
         if ($saved.Theme -ne 2 -or $saved.Wheel -ne 0 -or $saved.Keys -ne 6 -or $saved.ShowLevel -ne $false) {
             throw 'Unexpected settings on disk'
         }
