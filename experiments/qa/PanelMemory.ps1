@@ -75,6 +75,25 @@ public static class PanelMemoryProbe {
         return !IsIconic(h) && IsWindowVisible(h) &&
             DwmGetWindowAttribute(h, 9, out Rect r, 16) == 0 && r.Equals(restoreBounds);
     }
+    // Observe on another thread. The fixture's own message pump can be busy
+    // repainting after ShowWindow. Keep the full UI-side checks as well.
+    public static System.Threading.Tasks.Task<long> ObserveRestore(int pid, IntPtr h, IntPtr layer,
+        System.Diagnostics.Stopwatch clock) {
+        if (!Reached(pid, h, layer, false)) throw new InvalidOperationException("Expected a hidden layer");
+        using var ready = new System.Threading.ManualResetEventSlim();
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var sample = System.Threading.Tasks.Task.Run(() => {
+            ready.Set();
+            while (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalSeconds < 6) {
+                if (clock.IsRunning && IsWindowVisible(layer) && Reached(pid, h, layer, true))
+                    return clock.ElapsedMilliseconds;
+                System.Threading.Thread.Sleep(1);
+            }
+            return -1L;
+        });
+        if (!ready.Wait(2000)) throw new TimeoutException("Independent observer did not start");
+        return sample;
+    }
     public static bool Reached(int pid, IntPtr h, IntPtr layer, bool restore) {
         if (!Owned(h, Environment.ProcessId) || !Owned(layer, pid) ||
             !GetWindowDisplayAffinity(layer, out var affinity) || affinity != 0x11)
@@ -206,6 +225,7 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
     $show = @()
     $visible = @()
     $additional = @()
+    $observer = @()
     $align = @()
     $flush = @()
     $due = 80L
@@ -217,8 +237,10 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
             $at = if ($restore) { $due } else { $due - 85 }
             while ($clock.ElapsedMilliseconds -lt $at) { Wait-Fixture 10 }
             [PanelMemoryProbe]::RequireForeground($focus)
+            $watch = [Stopwatch]::new()
+            if ($restore) { $sample = [PanelMemoryProbe]::ObserveRestore($app.Id, $fixture, $layer, $watch) }
             $start = $clock.ElapsedMilliseconds
-            $watch = [Stopwatch]::StartNew()
+            $watch.Start()
             [PanelMemoryProbe]::ShowFixture($fixture, $restore)
             $returned = $watch.ElapsedMilliseconds
             $normal = -1L
@@ -242,13 +264,16 @@ function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
             $flush += $watch.ElapsedMilliseconds
             [PanelMemoryProbe]::RequireForeground($focus)
             if (![PanelMemoryProbe]::Reached($app.Id, $fixture, $layer, $true)) { throw 'Layer changed during composition' }
-            Write-Host "RESTORE-STEP start_ms=$start show_ms=$returned visible_ms=$normal align_ms=$($align[-1]) dwm_ms=$($flush[-1])"
+            $observed = $sample.GetAwaiter().GetResult()
+            if ($observed -lt 0) { throw 'Observer did not confirm the protected restore' }
+            $observer += $observed
+            Write-Host "RESTORE-STEP start_ms=$start show_ms=$returned visible_ms=$normal observer_ms=$observed align_ms=$($align[-1]) dwm_ms=$($flush[-1])"
             # Keep slow trials in the results. Don't try to catch up by
             # minimizing and restoring again within the same compositor frame.
             $due = [Math]::Max($due + 250, $clock.ElapsedMilliseconds + 165)
         }
     }
-    foreach ($name in 'hide','show','visible','additional','align','flush') {
+    foreach ($name in 'hide','show','visible','additional','observer','align','flush') {
         $samples = Get-Variable -Name $name -ValueOnly
         $sorted = @($samples | Sort-Object)
         $n = $sorted.Count
