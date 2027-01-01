@@ -12,6 +12,9 @@ namespace WindowDimmer.Tests;
 
 internal static partial class Program
 {
+    [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId")]
+    private static extern uint IndicatorThreadId();
+
     private static void IndicatorTrial()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
@@ -35,18 +38,75 @@ internal static partial class Program
         var target = new Target(editor.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(editor.Handle, out _));
         var popup = new LevelPopup();
         nint hwnd = popup.Handle;
-        void Verify(bool visible)
+        var initial = Frame(target.Hwnd);
+        var center = new Point(initial.Left + initial.Width / 2, initial.Top + initial.Height / 2);
+        nint initialHit = WindowFromPoint(center), initialRoot = GetAncestor(initialHit, 2);
+        long last = 0;
+        int updates = 0, levelShown = 0;
+        void Verify(bool visible, string phase, bool diagnostic = false)
         {
-            if (lost != 0 || !field.Focused || field.SelectionStart != 5 || field.SelectionLength != 9 ||
-                GetForegroundWindow() != target.Hwnd || popup.Handle != hwnd || !IsWindow(hwnd) ||
-                IsWindowVisible(hwnd) != visible || popup.IsVisible != visible)
-                throw new InvalidOperationException($"Indicator focus or visibility changed, expected visible={visible}");
-            if (!visible) return;
+            nint foreground = GetForegroundWindow();
+            bool native = IsWindowVisible(hwnd), managed = popup.IsVisible;
+            string? failure = null;
+            if (lost != 0 || !field.Focused || foreground != target.Hwnd) failure = "focus";
+            else if (field.SelectionStart != 5 || field.SelectionLength != 9) failure = "selection";
+            else if (popup.Handle != hwnd || !IsWindow(hwnd)) failure = "handle";
+            else if (native != visible || managed != visible) failure = "visibility";
+            if (!visible && failure == null && !diagnostic) return;
             const int styles = ExNoActivate | ExToolWindow | ExTopmost | 0x80000 | 0x20;
-            if ((ExStyle(hwnd) & styles) != styles || !GetWindowDisplayAffinity(hwnd, out var affinity) ||
-                affinity != ExcludeFromCapture || !GetWindowRect(hwnd, out var r) || r.Width <= 1 || r.Height <= 1 ||
-                GetAncestor(WindowFromPoint(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2)), 2) != target.Hwnd)
-                throw new InvalidOperationException("Indicator style, capture exclusion or pass-through failed");
+            int style = ExStyle(hwnd);
+            bool wda = GetWindowDisplayAffinity(hwnd, out var affinity);
+            int wdaError = wda ? 0 : Marshal.GetLastPInvokeError();
+            bool rect = GetWindowRect(hwnd, out var r);
+            var pt = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
+            nint hit = rect && r.Width > 1 && r.Height > 1 ? WindowFromPoint(pt) : 0;
+            nint root = hit == 0 ? 0 : GetAncestor(hit, 2);
+            if (visible && failure == null)
+            {
+                if ((style & styles) != styles) failure = "style";
+                else if (!wda) failure = "affinity-query";
+                else if (affinity != ExcludeFromCapture) failure = "affinity";
+                else if (!rect) failure = "bounds-query";
+                else if (r.Width <= 1 || r.Height <= 1) failure = "bounds";
+                else if (hit == 0) failure = "missing-hit";
+                else if (root != target.Hwnd) failure = hit == hwnd ? "popup-hit" : "hit-root";
+            }
+            if (failure == null && !diagnostic) return;
+
+            static string Describe(nint h)
+            {
+                if (h == 0) return "none";
+                uint tid = GetWindowThreadProcessId(h, out var pid);
+                return $"0x{h:X}/pid={pid}/tid={tid}/visible={IsWindowVisible(h)}";
+            }
+            double age = last == 0 ? -1 : Stopwatch.GetElapsedTime(last).TotalMilliseconds;
+            // UpdateLayeredWindow uses per-pixel alpha. Global alpha may be unavailable.
+            bool attrs = GetLayeredWindowAttributes(hwnd, out _, out byte alpha, out uint flags);
+            GetWindowRect(target.Hwnd, out var editorBounds);
+            GetWindowRect(field.Handle, out var fieldBounds);
+            nint formRoot = hit == 0 ? 0 : Forms.Control.FromHandle(hit)?.FindForm()?.Handle ?? 0;
+            nint? ncHit = rect && GetWindowThreadProcessId(hwnd, out var popupPid) == target.ThreadId && popupPid == target.Pid
+                ? SendMessage(hwnd, 0x84, 0, (pt.Y << 16) | (pt.X & 0xffff)) : null;
+            Console.WriteLine($"INDICATOR DIAG phase={phase} sample={(diagnostic ? "after-pump" : "original")} " +
+                $"failure={failure ?? "none"} updates={updates} level={levelShown} age-ms={age:F2} " +
+                $"visible-expected={visible} native={native} managed={managed} popup={Describe(hwnd)} current=0x{popup.Handle:X} " +
+                $"foreground=0x{foreground:X} field-focus={field.Focused} lost={lost} selection={field.SelectionStart}+{field.SelectionLength}");
+            Console.WriteLine($"INDICATOR STYLE actual=0x{style:X8} required=0x{styles:X8} missing=0x{styles & ~style:X8} " +
+                $"noactivate={(style & ExNoActivate) != 0} tool={(style & ExToolWindow) != 0} topmost={(style & ExTopmost) != 0} " +
+                $"layered={(style & 0x80000) != 0} transparent={(style & 0x20) != 0} attrs={attrs} flags=0x{flags:X} " +
+                $"alpha={(attrs && (flags & 2) != 0 ? alpha.ToString() : "n/a")} wda-ok={wda} affinity=0x{affinity:X} expected=0x{ExcludeFromCapture:X} error={wdaError}");
+            Console.WriteLine($"INDICATOR HIT bounds-ok={rect} popup={r} editor={editorBounds} field={fieldBounds} point={pt} " +
+                $"before-point={center} before-hit=0x{initialHit:X} before-root=0x{initialRoot:X} expected-field={Describe(field.Handle)} " +
+                $"expected-root={Describe(target.Hwnd)} hit={Describe(hit)} ancestor={Describe(root)} forms-root=0x{formRoot:X} " +
+                $"app-pid={Environment.ProcessId} ui-tid={IndicatorThreadId()} invoke-required={field.InvokeRequired} popup-nchittest={ncHit}");
+            if (diagnostic) return;
+            // Preserve the original failure even if a dispatcher turn resolves the discrepancy.
+            Forms.Application.DoEvents();
+            int flush = DwmFlush();
+            Forms.Application.DoEvents();
+            Console.WriteLine($"INDICATOR DIAG diagnostic-only flush=0x{flush:X8}");
+            Verify(visible, phase, true);
+            throw new InvalidOperationException($"Indicator {failure} failed during {phase}");
         }
         void Hold(int ms, bool visible)
         {
@@ -54,16 +114,17 @@ internal static partial class Program
             do
             {
                 Forms.Application.DoEvents();
-                Verify(visible);
+                Verify(visible, "hold");
                 Thread.Sleep(1);
             } while (Stopwatch.GetElapsedTime(start).TotalMilliseconds < ms);
         }
-        long last = 0;
         void Display(int level)
         {
             popup.Display(target, level, Appearance.Light);
             last = Stopwatch.GetTimestamp();
-            Verify(true);
+            updates++;
+            levelShown = level;
+            Verify(true, "display");
         }
         void Expire(string name, int cycles)
         {
@@ -73,7 +134,7 @@ internal static partial class Program
                 Forms.Application.DoEvents();
                 elapsed = Stopwatch.GetElapsedTime(last).TotalMilliseconds;
                 if (!IsWindowVisible(hwnd)) break;
-                Verify(true);
+                Verify(true, "expire");
                 if (elapsed > 1200) throw new TimeoutException("Indicator did not expire");
                 seen = elapsed;
                 Thread.Sleep(1);
@@ -94,7 +155,7 @@ internal static partial class Program
         {
             Check(hook != 0, "watch only the fixture process for indicator show/hide");
             popup.Prepare(Appearance.Light);
-            Verify(false);
+            Verify(false, "prepare");
             foreach (int level in new[] { 100, 95, 10, 50, 125, Brightness.Maximum })
             {
                 Display(level);
@@ -109,7 +170,7 @@ internal static partial class Program
             Display(95);
             Hold(480, true);
             popup.Dismiss();
-            Verify(false);
+            Verify(false, "interrupt");
             Hold(170, false);
             Display(95); // Reopen before the cancelled deadline.
             Expire("interrupted", 3);
@@ -133,15 +194,18 @@ internal static partial class Program
                 long start = Stopwatch.GetTimestamp();
                 for (int i = 0; i < batch; i++)
                     popup.Display(target, i % 2 == 0 ? 95 : 125, Appearance.Light);
-                ticks += Stopwatch.GetTimestamp() - start;
+                last = Stopwatch.GetTimestamp();
+                ticks += last - start;
                 thread += GC.GetAllocatedBytesForCurrentThread() - thread0;
                 allocated += GC.GetTotalAllocatedBytes(true) - total0;
+                updates += batch;
+                levelShown = 125;
                 Forms.Application.DoEvents();
-                Verify(true);
+                Verify(true, "benchmark");
             }
             var after = Handles();
             popup.Dismiss();
-            Verify(false);
+            Verify(false, "dismiss");
             Hold(1050, false);
             var end = Handles();
             Console.WriteLine($"INDICATOR BENCH calls={count} elapsed-ms={ticks * 1000d / Stopwatch.Frequency:F2} " +
