@@ -202,20 +202,28 @@ internal static partial class Program
         var failures = new List<string>();
         long initialStalls = sample.Stalls;
         long maxStalls = initialStalls;
-        void Observe(int level, string phase)
+        void Observe(int level, bool apply)
         {
+            var before = Read();
+            string phase = apply ? "initial" : "steady";
+            // Include Set in the transition budget. A pre-application submission
+            // delivered late through the title does not count as a new frame.
+            long begin = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var clock = Stopwatch.StartNew();
+            if (apply)
+            {
+                controller.Set(target, level);
+                Console.WriteLine($"VIDEO apply={level}% elapsed={clock.Elapsed.TotalMilliseconds:F1}ms");
+            }
+            long applied = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             if (level == 100) Check(controller.Overlay(target) == 0, "unadjusted video control");
             else CheckLayer(controller.Overlay(target), level, $"video at {level}%");
 
-            var before = Read();
             var last = before;
+            var first = before;
             int reports = 0;
             bool hidden = before.Hidden != 0, paused = before.Paused != 0;
             double firstMs = -1;
-            // Both clocks are local to this VM. Reject title updates carrying a
-            // pre-transition frame, even when delivered inside the sample window.
-            long begin = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var clock = Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < budget)
             {
                 Forms.Application.DoEvents();
@@ -229,32 +237,37 @@ internal static partial class Program
                     maxStalls = Math.Max(maxStalls, next.Stalls);
                     hidden |= next.Hidden != 0;
                     paused |= next.Paused != 0;
-                    if (firstMs < 0 && next.SubmittedAt >= begin && next.SubmittedAt <= begin + budget &&
+                    if (firstMs < 0 && next.SubmittedAt >= applied && next.SubmittedAt <= begin + budget &&
                         next.Presented > before.Presented && next.Callbacks > before.Callbacks &&
-                        next.MediaMs > before.MediaMs) firstMs = elapsed;
+                        next.MediaMs > before.MediaMs)
+                    {
+                        first = next;
+                        firstMs = elapsed;
+                    }
                 }
                 Thread.Sleep(5);
             }
+            long age = begin + budget - last.SubmittedAt;
             string status = before.At == 0 || reports == 0 ? "missing-telemetry" :
                 hidden ? "hidden" : paused ? "paused" :
                 last.Drawn <= before.Drawn ? "canvas-stalled" :
                 last.Callbacks == before.Callbacks && last.Total > before.Total ? "frames-without-callback" :
-                firstMs < 0 ? "no-fresh-video-frame" : "progress";
+                firstMs < 0 ? "no-fresh-video-frame" :
+                age < -5 || age > budget / 2 || last.SubmittedAt <= first.SubmittedAt ||
+                last.Presented <= first.Presented || last.Callbacks <= first.Callbacks ||
+                last.MediaMs <= first.MediaMs ? "no-late-video-progress" : "progress";
             Console.WriteLine($"VIDEO {level}% {phase} window={budget}ms reports={reports} " +
                 $"draws={last.Drawn - before.Drawn} callbacks={last.Callbacks - before.Callbacks} " +
                 $"presented={last.Presented - before.Presented} mediaDelta={last.MediaMs - before.MediaMs}ms " +
                 $"total={last.Total - before.Total} dropped={last.Dropped - before.Dropped} " +
-                $"firstObserved={firstMs:F1}ms hidden={hidden} paused={paused} readyState={last.Ready} " +
+                $"firstObserved={firstMs:F1}ms lastAge={age}ms hidden={hidden} paused={paused} readyState={last.Ready} " +
                 $"stallsSinceWarmup={maxStalls - initialStalls} status={status}");
             if (status != "progress") failures.Add($"{level}% {phase} {status}");
         }
         foreach (int level in new[] { 100, 50, 125, 100 })
         {
-            var clock = Stopwatch.StartNew();
-            controller.Set(target, level);
-            Console.WriteLine($"VIDEO apply={level}% elapsed={clock.Elapsed.TotalMilliseconds:F1}ms");
-            Observe(level, "initial");
-            Observe(level, "steady");
+            Observe(level, apply: true);
+            Observe(level, apply: false);
         }
         // Keep the final unadjusted control even after a stall. Later recovery
         // can diagnose a regression but cannot turn a missed deadline into a pass.
