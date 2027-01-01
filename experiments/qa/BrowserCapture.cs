@@ -126,7 +126,7 @@ internal static partial class Program
             {
                 "--user-data-dir=" + Path.Combine(folder.FullName, "profile"),
                 "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-                "--disable-background-mode", "--disable-sync",
+                "--disable-background-mode", "--disable-sync", "--disable-extensions",
                 $"--window-position={x},{y}", $"--window-size={width},{height}",
                 surface == "window" ? "--auto-select-window-capture-source-by-title=" + marks.Text
                     : "--auto-select-screen-capture-source",
@@ -187,11 +187,22 @@ internal static partial class Program
             if (!Wait(() => Read(host) is ["ready" or "hover", ..] && GetForegroundWindow() == host, 6000) ||
                 !Uncovered())
                 throw new CaptureUnavailable("focused local button or unobstructed markers unavailable");
-            Forms.Cursor.Position = new System.Drawing.Point(x + width / 2, y + height / 2);
+            Pump(650);
+            var rect = Frame(host);
+            Forms.Cursor.Position = new System.Drawing.Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+            Pump(160);
+            Forms.Cursor.Position = new System.Drawing.Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2 + 10);
             if (!Wait(() => Read(host) is ["hover", ..], 3000) ||
                 !Uncovered() || !GetCursorPos(out var p) || GetAncestor(WindowFromPoint(p), 2) != host ||
                 GetForegroundWindow() != host || Read(host) is not ["hover", ..])
+            {
+                GetCursorPos(out var point);
+                var hit = WindowFromPoint(point);
+                Console.WriteLine($"STREAM {surface} host={Frame(host)} point={point} class={ClassOf(hit)} " +
+                    $"hit={GetAncestor(hit, 2) == host} focus={GetForegroundWindow() == host} clear={Uncovered()} " +
+                    $"state={Read(host) switch { [var state, ..] => state, _ => "no marker" }}");
                 throw new CaptureUnavailable("pointer did not reach the synthetic test button");
+            }
             if (StartCaptureClick(2, [new() { MouseFlags = 2 }, new() { MouseFlags = 4 }],
                 Marshal.SizeOf<CaptureClick>()) != 2) throw new CaptureUnavailable("button activation unavailable");
 
@@ -283,17 +294,19 @@ internal static partial class Program
             }
             function ready() {
               if (started) return
-              button.focus()
               const focused = document.hasFocus() && document.activeElement === button
-              report(focused ? (button.matches(':hover') ? 'hover' : 'ready') : 'loading')
+              report(focused ? (button.matches(':hover') ? 'hover' : 'ready') : 'loading', Date.now())
             }
-            addEventListener('focus', ready)
+            addEventListener('focus', () => { if (!started) {button.focus(); ready()} })
             button.addEventListener('pointermove', ready)
             button.addEventListener('pointerleave', () => {if (!started) report('ready')})
             addEventListener('pagehide', () => stop())
+            button.focus()
+            const refresh = setInterval(ready, 100)
             ready()
             button.addEventListener('click', async event => {
               started = true
+              clearInterval(refresh)
               report('selecting')
               const surface = '{{{surface}}}'
               try {
