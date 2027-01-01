@@ -97,9 +97,8 @@ internal sealed class Brightness : IDisposable
             }
             if (shade.Level != level) shade.Set(level);
             if (!CheckExclusion(target, shade)) return;
-            // A level change doesn't normally change the shape. Follow still
-            // clips on show, resize or DPI changes and the repair pass checks regions.
-            shade.Follow(target.Hwnd, Paused, checkClip: false);
+            // A window can replace or empty its region without resizing.
+            shade.Follow(target.Hwnd, Paused);
         }
         catch (Exception error) when (error is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {

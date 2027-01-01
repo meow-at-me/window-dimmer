@@ -472,7 +472,7 @@ internal sealed class DimmerPanel : Window
         }
         const string saveError = "Unable to save settings. Changes will last until you quit.";
         if (!_settings.Save(_preferencesFile)) Warn(saveError);
-        else if (_warning == saveError) Warn(_shortcuts);
+        else if (_warning == saveError) Warn(_brightness.Warning);
         Push();
     }
 
@@ -483,7 +483,7 @@ internal sealed class DimmerPanel : Window
         _shortcuts = !keyboard && !mouse ? "Keyboard and wheel shortcuts unavailable. You can still use the sliders."
             : !keyboard ? "Keyboard shortcut unavailable. Choose a different combination in Settings."
             : !mouse ? "Wheel shortcut unavailable. You can still use the sliders." : "";
-        Warn(_shortcuts);
+        Warn(_brightness.Warning);
     }
 
     private void Warn(string warning)

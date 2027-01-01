@@ -44,7 +44,6 @@ if (_brightness is WorkerBrightness worker && (cmd.action == "indicator" || cmd.
             worker.Configure(_settings);
         const string saveError =
 '@
-            '        Warn(_shortcuts);' = '        Warn(_brightness is WorkerBrightness && _brightness.Warning.Length != 0 ? _brightness.Warning : _shortcuts);'
         }
         'BasicPanel.cs' = @{
             'readonly Brightness _brightness' = 'readonly IPanelBrightness _brightness'
