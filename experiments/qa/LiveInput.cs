@@ -31,6 +31,24 @@ internal static partial class Program
     [DllImport("user32.dll")]
     private static extern bool EnumThreadWindows(uint thread, EnumProc callback, nint data);
 
+    private sealed class InputEditor : Forms.Form
+    {
+        protected override void WndProc(ref Forms.Message m)
+        {
+            if (m.Msg is 0x112 or 0x211 or 0x212)
+                Console.WriteLine($"EDITOR message=0x{m.Msg:X} command=0x{m.WParam:X}");
+            base.WndProc(ref m);
+        }
+    }
+
+    private static readonly string Chord = Environment.GetEnvironmentVariable("DIMMER_CHORD") ?? "shift-alt";
+    private static (int First, int Second) WheelModifiers => Chord switch
+    {
+        "alt-shift" => (0x12, 0x10),
+        "ctrl-shift" => (0x11, 0x10),
+        _ => (0x10, 0x12)
+    };
+
     private static void LiveInput()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
@@ -47,7 +65,10 @@ internal static partial class Program
         }
         if (Running()) throw new InvalidOperationException("Expected a clean desktop without a running instance.");
 
-        using var editor = new Forms.Form { Text = "Dimmer input fixture", Width = 640, Height = 360,
+        bool unbound = Chord == "unbound";
+        var settings = new Settings { Wheel = unbound ? Mods.None : Chord == "ctrl-shift" ? Mods.CtrlShift : Mods.AltShift };
+        Check(settings.Save(), $"isolated settings for {Chord}");
+        using var editor = new InputEditor { Text = "Dimmer input fixture", Width = 640, Height = 360,
             StartPosition = Forms.FormStartPosition.CenterScreen, TopMost = true };
         using var field = new Forms.TextBox { Multiline = true, Dock = Forms.DockStyle.Fill };
         editor.Controls.Add(field);
@@ -59,7 +80,8 @@ internal static partial class Program
         int leaked = 0;
         field.LostFocus += (_, _) => lost = true;
         editor.Deactivate += (_, _) => lost = true;
-        field.MouseWheel += (_, _) => leaked++;
+        int plainWheel = 0;
+        field.MouseWheel += (_, _) => { if (unbound) plainWheel++; else leaked++; };
         field.KeyDown += (_, e) =>
         {
             if (e.KeyCode is Forms.Keys.PageUp or Forms.Keys.PageDown or Forms.Keys.Home) leaked++;
@@ -78,11 +100,23 @@ internal static partial class Program
         var path = Path.GetFullPath(Path.Combine("artifacts", "release", "WindowDimmer.exe"));
         using var app = Process.Start(new ProcessStartInfo(path, "--background") { UseShellExecute = false })
             ?? throw new InvalidOperationException("Could not start the release executable.");
+        long heartbeat = Stopwatch.GetTimestamp();
+        string checkpoint = "startup";
+        using var timeoutGuard = new System.Threading.Timer(_ =>
+        {
+            if (Stopwatch.GetElapsedTime(Interlocked.Read(ref heartbeat)).TotalSeconds < 12) return;
+            Console.Error.WriteLine($"STALLED {Chord} at {Volatile.Read(ref checkpoint)}");
+            if (!app.HasExited) app.Kill();
+            Environment.Exit(71);
+        }, null, 2000, 1000);
         try
         {
             void Tick()
             {
+                Interlocked.Exchange(ref heartbeat, Stopwatch.GetTimestamp());
+                checkpoint = "editor message pump";
                 Forms.Application.DoEvents();
+                checkpoint = "foreground check";
                 Guard();
                 if (app.HasExited) throw new InvalidOperationException("Release process exited.");
                 if (leaked != 0) throw new InvalidOperationException("A reserved shortcut reached the editor.");
@@ -107,6 +141,7 @@ internal static partial class Program
             {
                 Tick();
                 Guard();
+                checkpoint = "SendInput";
                 if (SendInput((uint)batch.Length, batch, Marshal.SizeOf<LivePacket>()) != batch.Length)
                     throw new InvalidOperationException($"Incomplete input batch ({Marshal.GetLastWin32Error()}).");
                 Guard();
@@ -191,7 +226,8 @@ internal static partial class Program
             Until(Prepared, "Waiting for background registration and protected layer", 20000);
             Check(true, "registered background instance ready");
             VerifyText();
-            const int ctrl = 0x11, alt = 0x12, shift = 0x10;
+            const int ctrl = 0x11, alt = 0x12;
+            var (first, second) = WheelModifiers;
             const int pageUp = 0x21, pageDown = 0x22, home = 0x24;
             void Step(int key, int level)
             {
@@ -202,12 +238,19 @@ internal static partial class Program
                     Guard();
                     if (!GetCursorPos(out var cursor) || WindowFromPoint(cursor) != field.Handle)
                         throw new InvalidOperationException("Wheel would miss the editor.");
-                    Send(Key(shift), Key(alt), new LivePacket { MouseFlags = 0x0800, WheelDelta = key },
-                        Key(alt, true), Key(shift, true));
+                    Send(Key(first), Key(second), new LivePacket { MouseFlags = 0x0800, WheelDelta = key },
+                        Key(second, true), Key(first, true));
+                    Console.WriteLine($"LIVE sent {Chord} wheel");
                 }
                 else Send(Key(ctrl), Key(alt), Key(key), Key(key, true), Key(alt, true), Key(ctrl, true));
                 Type(60);
-                string phase = $"{(key is 120 or -120 ? "Alt+Shift+wheel" : "Ctrl+Alt+" + (Forms.Keys)key)} to {level}%";
+                string phase = $"{(key is 120 or -120 ? Chord + " wheel" : "Ctrl+Alt+" + (Forms.Keys)key)} to {level}%";
+                if (unbound && key is 120 or -120)
+                {
+                    VerifyText();
+                    Check(plainWheel == 1 && AtLevel(100), "unbound wheel reached editor without changing level");
+                    return;
+                }
                 Until(() => AtLevel(level), phase);
                 VerifyText();
                 Check(AtLevel(level), phase + " with protected indicator and exact text");
@@ -218,6 +261,7 @@ internal static partial class Program
             Step(pageDown, 120);
             Step(home, 100);
             Step(-120, 95);
+            if (unbound) return;
             Step(120, 100);
             for (int level = 105; level <= 125; level += 5) Step(120, level);
             Step(-120, 120);

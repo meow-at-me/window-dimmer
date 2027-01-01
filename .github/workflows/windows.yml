@@ -111,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]' || '["normal"]') }}
+        mode: ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]' || inputs.suite == 'live' && '["shift-alt","alt-shift","ctrl-shift","unbound"]' || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
     steps:
       - uses: actions/checkout@v6
@@ -157,9 +157,10 @@ jobs:
           if ($failed.Count) { throw "Failed comparisons $failed" }
       - name: Real desktop input into a disposable text editor
         if: inputs.suite == 'live'
-        timeout-minutes: 5
+        timeout-minutes: 7
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_CHORD: ${{ matrix.mode }}
         run: |
           .\build.ps1 -UseBuiltPanel -SkipInstaller
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -89,8 +89,9 @@ internal static partial class Program
                 Poll();
                 if (!GetCursorPos(out var p) || GetAncestor(WindowFromPoint(p), 2) != window)
                     throw new InvalidOperationException("Wheel would miss the fixture.");
-                send([Key(0x10), Key(0x12), new LivePacket { MouseFlags = 0x0800, WheelDelta = steps * 120 },
-                    Key(0x12, true), Key(0x10, true)]);
+                var (first, second) = WheelModifiers;
+                send([Key(first), Key(second), new LivePacket { MouseFlags = 0x0800, WheelDelta = steps * 120 },
+                    Key(second, true), Key(first, true)]);
             }
             bool Protected(nint h)
             {

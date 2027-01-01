@@ -81,6 +81,16 @@ internal static partial class Program
         controller.Set(second, 75);
         Pump(500);
         var initial = controller.Overlay(first);
+        var other = controller.Overlay(second);
+        bool Valid(Target target, nint layer, int expected) =>
+            controller.Overlay(target) == layer && controller.Level(target) == expected &&
+            IsWindowVisible(layer) && GetWindow(target.Hwnd, Prev) == layer &&
+            GetWindowRect(layer, out var bounds) && bounds == Frame(target.Hwnd) &&
+            GetLayeredWindowAttributes(layer, out _, out var alpha, out var flags) &&
+            (flags & 2) != 0 && alpha == Shade.Alpha(expected) &&
+            GetWindowDisplayAffinity(layer, out var affinity) && affinity == ExcludeFromCapture;
+        Check(initial != other && Valid(first, initial, boost ? 125 : 50) && Valid(second, other, 75),
+            "two independent, protected layers at startup");
         var timer = Stopwatch.StartNew();
         int cycles = 0;
         long gdi = GetGuiResources(p.Handle, 0), user = GetGuiResources(p.Handle, 1);
@@ -89,16 +99,18 @@ internal static partial class Program
         {
             DispatchFor(TimeSpan.FromSeconds(10));
             cycles++;
-            controller.Set(first, (boost ? 125 : 50) + cycles % 2 * 5);
+            int expected = (boost ? 125 : 50) + cycles % 2 * 5;
+            controller.Set(first, expected);
             if (cycles % 6 == 0)
             {
                 controller.SetPaused(true);
+                if (IsWindowVisible(initial) || IsWindowVisible(other))
+                    throw new InvalidOperationException("One or both layers visible while paused");
                 DispatchFor(TimeSpan.FromSeconds(1));
                 controller.SetPaused(false);
             }
-            if (controller.Count != 2 || controller.Overlay(first) != initial || !IsWindowVisible(initial) ||
-                !GetWindowDisplayAffinity(initial, out var value) || value != ExcludeFromCapture ||
-                controller.Level(second) != 75 || controller.Warning.Length != 0)
+            if (controller.Count != 2 || !Valid(first, initial, expected) || !Valid(second, other, 75) ||
+                controller.Warning.Length != 0)
                 throw new InvalidOperationException("Long session lost a layer or its capture exclusion");
             if (cycles == 1 || cycles % 30 == 0)
             {
@@ -108,6 +120,11 @@ internal static partial class Program
             }
         }
         Resources("finish");
+        controller.Reset();
+        DispatchFor(TimeSpan.FromMilliseconds(300));
+        Check(controller.Count == 0 && !IsWindowVisible(initial) && !IsWindowVisible(other),
+            "both long-session layers hidden on reset");
+        Resources("endurance reset");
         Check(timer.Elapsed.TotalMinutes >= minutes, $"{minutes} minutes, {cycles} cycles, boost={boost}");
     }
 
