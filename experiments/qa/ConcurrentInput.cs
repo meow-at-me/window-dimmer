@@ -212,6 +212,14 @@ internal static partial class Program
                 {
                     field.TextChanged -= Updated;
                     Console.WriteLine($"INPUT {phase} sent={sentCount} received={text.Count} pending={pending.Count} unexpected={extra}");
+                    if (unicode && text.Count > 1)
+                    {
+                        // Record positions before Report sorts the observations.
+                        double peak = 0;
+                        foreach (double ms in text) peak = Math.Max(ms, peak);
+                        Console.WriteLine($"SYLLABLE {phase} first={text[0]:F2}ms slowest={peak:F2}ms index={text.IndexOf(peak) + 1}");
+                        Report(phase + " after first character", text.GetRange(1, text.Count - 1));
+                    }
                     if (text.Count > 0) Report(phase + " character to TextChanged", text);
                     if (changes.Count > 0) Report(phase + " wheel to native level", changes);
                     if (hides.Count > 0) Report(phase + " minimize without activation", hides);
@@ -256,12 +264,14 @@ internal static partial class Program
 
             OriginalSources();
             Measure("typing", false, false);
+            Measure("Hangul without layers", false, false, unicode: true);
             secondary = Setup(b, 125);
             primary = Setup(a, 120);
             Check(primary != secondary, "independent protected layers");
             Measure("wheel", true, false);
             Measure("wheel and restore", true, true);
             Measure("Hangul during restore", true, true, unicode: true);
+            Measure("Hangul repeat during restore", true, true, unicode: true);
             Burst();
             Check(Protected(primary) && Protected(secondary) && Boost(a, primary, 120) && Boost(b, secondary, 125),
                 "both initial levels and capture exclusions survive nonactivating restores");
