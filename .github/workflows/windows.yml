@@ -130,7 +130,8 @@ jobs:
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
-           || contains(fromJSON('["pair","heap"]'), inputs.suite) && '["forward","reverse"]'
+           || inputs.suite == 'pair' && '["forward","reverse"]'
+           || inputs.suite == 'heap' && '["pair-forward","pair-reverse","input-forward","input-reverse"]'
            || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
@@ -363,19 +364,28 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_ORDER: ${{ matrix.mode }}
         run: |
-          .\build.ps1 -UseBuiltPanel -SkipInstaller
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Keep UI Automation's last foreground owner out of the input VM.
+          $panel = $env:DIMMER_ORDER.StartsWith('pair')
+          if ($panel) {
+            .\build.ps1 -UseBuiltPanel -SkipInstaller
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           $order = '0','6','9'
-          if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
+          if ($env:DIMMER_ORDER.EndsWith('reverse')) { [array]::Reverse($order) }
+          $incomplete = @()
           foreach ($setting in $order) {
             Write-Host "HEAP $setting"
             $env:DOTNET_GCConserveMemory = $setting
-            .\experiments\qa\PanelMemory.ps1 -Builds release
-            foreach ($mode in '--stress','--latency','--restore') {
+            if ($panel) {
+              .\experiments\qa\PanelMemory.ps1 -Builds release
+              continue
+            }
+            foreach ($mode in '--restore','--latency','--stress') {
               dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll $mode
-              if ($LASTEXITCODE) { throw "Incomplete heap comparison $setting $mode" }
+              if ($LASTEXITCODE) { $incomplete += "$setting $mode" }
             }
           }
+          if ($incomplete.Count) { throw "Incomplete heap comparisons $incomplete" }
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:

@@ -215,8 +215,8 @@ internal static partial class Program
         if (Environment.GetEnvironmentVariable("DOTNET_GCConserveMemory") is string requested)
         {
             var value = GC.GetConfigurationVariables().FirstOrDefault(pair =>
-                pair.Key.Contains("ConserveMemory", StringComparison.OrdinalIgnoreCase));
-            Console.WriteLine($"HEAP requested={requested} actual={value.Key}:{value.Value}");
+                pair.Key.Contains("ConserveMem", StringComparison.OrdinalIgnoreCase));
+            Console.WriteLine($"HEAP requested={requested} actual={value.Key ?? "unreported"}:{value.Value}");
         }
         _ = System.Windows.Application.Current ?? new System.Windows.Application
             { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
@@ -261,8 +261,16 @@ internal static partial class Program
         for (int i = 0; i < 1000; i++)
         {
             nint next = i % 2 == 0 ? target.Hwnd : editor.Handle;
-            SetForegroundWindow(next);
-            SpinUntil(() => GetForegroundWindow() == next, "foreground switch");
+            bool accepted = SetForegroundWindow(next);
+            try { SpinUntil(() => GetForegroundWindow() == next, "foreground switch"); }
+            catch (TimeoutException)
+            {
+                nint active = GetForegroundWindow();
+                Console.WriteLine($"SWITCH failed index={i} accepted={accepted} target={next == target.Hwnd} " +
+                    $"activeTarget={active == target.Hwnd} activeEditor={active == editor.Handle} " +
+                    $"activeLayer={active == controller.Overlay(target)} noForeground={active == 0}");
+                throw;
+            }
             Forms.Application.DoEvents();
             if (GetForegroundWindow() == next && controller.Level(target) == 55) switches++;
         }
