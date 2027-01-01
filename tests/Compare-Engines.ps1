@@ -1,7 +1,7 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
-$variants = 'control','events','mag','dwm'
+$variants = 'control','events','mag','pulse','dwm'
 $bad = [Collections.Generic.HashSet[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
@@ -14,8 +14,10 @@ function New-RendererBuild([string] $variant) {
         git apply --ignore-space-change --directory=$base experiments/events/restore.patch
         if ($LASTEXITCODE) { throw 'Patch did not match' }
     }
-    if ($variant -in 'mag','dwm') {
+    if ($variant -in 'mag','dwm','pulse') {
         Copy-Item "experiments/graphics/$variant/Lightness.cs" "$base/src/" -Force
+    }
+    if ($variant -in 'mag','dwm') {
         $file = "$base/src/Shade.cs"
         $text = Get-Content $file -Raw
         $new = if ($variant -eq 'dwm') {

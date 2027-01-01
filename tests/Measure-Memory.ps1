@@ -5,10 +5,14 @@ param(
     [ValidateRange(4,120)][int] $Wait = 50,
     [ValidateRange(1,20)][int] $Cycles = 1,
     [switch] $Startup,
+    [switch] $CheckNative,
     [switch] $Automate
 )
 
 $ErrorActionPreference='Stop'
+if ($CheckNative -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted')) {
+    throw 'The native settings test requires a disposable hosted runner.'
+}
 function Get-DimmerMemory([string]$phase) {
     $app.Refresh()
     if($app.HasExited){ throw "App exited $($app.ExitCode)" }
@@ -127,6 +131,35 @@ try {
     Start-Sleep -Milliseconds 400
     Write-Host 'Quick reopen'
     $null=Show-DimmerPanel
+    if ($CheckNative) {
+        $range = (Find-DimmerControl 'Slider').GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        foreach ($value in 50,125,100) {
+            $range.SetValue($value)
+            Start-Sleep -Milliseconds 250
+            if ($range.Current.Value -ne $value) { throw "Native slider value failed $value" }
+            Write-Host "NATIVE slider $value%"
+        }
+        foreach ($control in 'Pause dimming','Resume dimming','Settings') {
+            Invoke-DimmerButton (Find-DimmerControl $control)
+        }
+        foreach ($name in 'Appearance, Light','Appearance, Dark','Mouse wheel, Off','Keyboard, Ctrl + Shift') {
+            $pattern = (Find-DimmerControl $name).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+            $pattern.Select()
+            Start-Sleep -Milliseconds 120
+            if (!$pattern.Current.IsSelected) { throw "Native selection failed $name" }
+            Write-Host "NATIVE selected $name"
+        }
+        $toggle = (Find-DimmerControl 'Show brightness indicator').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        $toggle.Toggle()
+        Start-Sleep -Milliseconds 180
+        $saved = Get-Content (Join-Path $env:LOCALAPPDATA 'WindowDimmer\settings.json') -Raw | ConvertFrom-Json
+        if ($saved.Theme -ne 2 -or $saved.Wheel -ne 0 -or $saved.Keys -ne 6 -or $saved.ShowLevel -ne $false) {
+            throw 'Unexpected settings on disk'
+        }
+        Invoke-DimmerButton (Find-DimmerControl 'Back')
+        $null=Find-DimmerControl 'Slider'
+        Write-Host 'NATIVE settings persisted and returned to the window list'
+    }
     Invoke-DimmerButton (Find-DimmerControl 'Quit Window Dimmer')
     if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {throw 'Quit failed'}
 } finally {

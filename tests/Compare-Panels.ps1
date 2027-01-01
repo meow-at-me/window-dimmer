@@ -15,8 +15,9 @@ function Set-FixtureText($file, $before, $after) {
 Set-FixtureText 'App.xaml.cs' 'openAtStartup: true' 'openAtStartup: false'
 Set-FixtureText 'DimmerPanel.cs' '        LoadBrowser();' '        if (_basic == null) UseBasicPanel(_attempt);'
 Set-FixtureText 'BasicPanel.xaml' 'x:Name="Quit" Content="Quit"' 'x:Name="Quit" Content="Quit" AutomationProperties.Name="Quit Window Dimmer"'
-foreach ($project in 'src', 'native-panel') {
-    dotnet publish $project -c Release -r win-x64 --self-contained true `
+foreach ($project in 'src', 'native-panel','native-full') {
+    $source = if ($project -eq 'native-full') { 'experiments/panel' } else { $project }
+    dotnet publish $source -c Release -r win-x64 --self-contained true `
         '-p:PublishSingleFile=true' '-p:EnableCompressionInSingleFile=false' `
         '-p:PublishReadyToRun=true' '-p:PublishReadyToRunComposite=false' `
         '-p:IncludeNativeLibrariesForSelfExtract=true' '-p:DebugType=None' `
@@ -30,12 +31,12 @@ $fixture = [System.Windows.Forms.Form]::new()
 $fixture.Text = 'Panel benchmark'
 $fixture.Show()
 try {
-    foreach ($name in 'src','native-panel','native-panel','src','src','native-panel') {
+    foreach ($name in 'src','native-panel','native-full','native-panel','native-full','src','native-full','src','native-panel') {
         Write-Host "UI $name"
         .\tests\Measure-Memory.ps1 -File ".\artifacts\$name\WindowDimmer.exe" -Startup -Automate
     }
-    foreach ($name in 'native-panel','src') {
+    foreach ($name in 'native-panel','src','native-full') {
         Write-Host "UI $name"
-        .\tests\Measure-Memory.ps1 -File ".\artifacts\$name\WindowDimmer.exe" -Automate
+        .\tests\Measure-Memory.ps1 -File ".\artifacts\$name\WindowDimmer.exe" -Automate -CheckNative:($name -eq 'native-full')
     }
 } finally { $fixture.Dispose() }
