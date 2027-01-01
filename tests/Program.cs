@@ -92,12 +92,13 @@ internal static partial class Program
             Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2);
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             if (args.Contains("--latency-target")) { LatencyTarget(); return 0; }
+            if (args.Contains("--cover-window")) { CoverWindow(); return 0; }
             if (args.Contains("--power")) { Power(args.Contains("--cover"), args.Contains("--reverse")); return 0; }
             if (args.Contains("--multi")) { MultiBoost(); return 0; }
             if (args.Contains("--backlog")) { Backlog(args.Contains("--drain")); return 0; }
             if (args.Contains("--soak")) { Soak(args.Contains("--boost")); return 0; }
             if (args.Contains("--latency") || args.Contains("--restore") || args.Contains("--probe") ||
-                args.Contains("--observe") || args.Contains("--redraw") || args.Contains("--stress"))
+                args.Contains("--observe") || args.Contains("--redraw") || args.Contains("--stress") || args.Contains("--uncover"))
             {
                 Latency(!args.Contains("--cold"), args);
                 return 0;

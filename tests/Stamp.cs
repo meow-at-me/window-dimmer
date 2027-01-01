@@ -84,11 +84,12 @@ internal static partial class Program
         public StampKind First;
         public int FirstGray;
         public double FirstAt = -1, CorrectAt = -1;
-        public bool Lost, Reverted, Settled, WrongAfterFlush, SameAfterFlush;
+        public bool Lost, Reverted, Settled, WrongAfterFlush, SameAfterFlush, MixedAtBareGray;
         public bool Wrong => First is not (StampKind.Correct or StampKind.Missing);
     }
 
-    private static StampTrial ObserveStamp(nint hwnd, Func<Stamp?> read, Dictionary<StampKind, Stamp> models)
+    private static StampTrial ObserveStamp(nint hwnd, Func<Stamp?> read, Dictionary<StampKind, Stamp> models,
+        Action? trigger = null)
     {
         var trial = new StampTrial();
         var expected = models[StampKind.Correct];
@@ -121,6 +122,8 @@ internal static partial class Program
                     trial.FirstAt = now;
                     trial.First = Classify(sample);
                     trial.FirstGray = sample.Gray;
+                    trial.MixedAtBareGray = trial.First == StampKind.NewWithOldCopy &&
+                        Math.Abs(sample.Gray - models[StampKind.NewBare].Gray) <= 4;
                     if (trial.Wrong) boundary = Task.Run(WaitForComposition);
                 }
                 if (!sample.Near(expected))
@@ -140,7 +143,7 @@ internal static partial class Program
                 WaitForComposition();
             }
             boundary?.GetAwaiter().GetResult();
-        });
+        }, trigger);
         return trial;
     }
 
@@ -159,7 +162,8 @@ internal static partial class Program
             {
                 controller.Set(target, level);
                 Pump(300);
-                bool Applied() => controller.Level(target) == level && (level == 100
+                bool Applied() => target.Alive && !IsIconic(hwnd) && IsWindowVisible(hwnd) &&
+                    controller.Level(target) == level && (level == 100
                     ? controller.Overlay(target) == 0 : IsWindowVisible(controller.Overlay(target)));
                 bool Match(int gray, int polarity) => ReadStamp(dst, point, polarity) is { } stripe &&
                     stripe.Near(ExpectedStamp(level, gray, gray), level == 100 ? 2 : 4);
@@ -194,8 +198,14 @@ internal static partial class Program
                 int reverted = trials.Count(t => t.Reverted), lost = trials.Count(t => t.Lost);
                 int unsettled = trials.Count(t => !t.Settled);
                 bool final = Applied() && Match(old, sign);
-                Console.WriteLine($"STAMP {level}% changed n={trials.Count}/{colors.Length} wrong-first={wrong} " +
+                bool complete = trials.Count == colors.Length && unsettled == 0 && final;
+                bool error = wrong > 0 || reverted > 0 || lost > 0;
+                string result = !complete ? "INCOMPLETE" : error ? "MISMATCH" : "CLEAN";
+                // Unknown means the fixed marks were present and the first
+                // sample was wrong, but no modeled mechanism explains it.
+                Console.WriteLine($"STAMP {level}% changed result={result} n={trials.Count}/{colors.Length} wrong-first={wrong} " +
                     $"unknown-first={trials.Count(t => t.First == StampKind.Unknown)} missing-first={trials.Count(t => t.First == StampKind.Missing)} " +
+                    $"mixed-at-bare-gray={trials.Count(t => t.MixedAtBareGray)} " +
                     $"wrong-after-flush={trials.Count(t => t.WrongAfterFlush)} reverted={reverted} lost-marker={lost} unsettled={unsettled} final={final}");
                 foreach (var group in trials.GroupBy(t => t.First).OrderBy(g => g.Key))
                 {
@@ -203,6 +213,9 @@ internal static partial class Program
                         string.Join(",", group.GroupBy(t => t.FirstGray).OrderBy(g => g.Key).Select(g => $"{g.Key}x{g.Count()}"));
                     Console.WriteLine($"STAMP-FIRST {level}% {group.Key} n={group.Count()} gray={grays} " +
                         $"wrong-after-flush={group.Count(t => t.WrongAfterFlush)} same-kind-after-flush={group.Count(t => t.SameAfterFlush)}");
+                    if (group.First().Wrong)
+                        Timing($"{group.Key} to correct", group.Where(t => t.CorrectAt >= 0 && !t.Lost)
+                            .Select(t => t.CorrectAt - t.FirstAt));
                 }
                 void Timing(string label, IEnumerable<double> values)
                 {
@@ -213,8 +226,8 @@ internal static partial class Program
                 Timing("restore to first correct", trials.Where(t => t.CorrectAt >= 0).Select(t => t.CorrectAt));
                 Timing("wrong first to correct", trials.Where(t => t.Wrong && t.CorrectAt >= 0 && !t.Lost)
                     .Select(t => t.CorrectAt - t.FirstAt));
-                incomplete |= trials.Count != colors.Length || unsettled > 0 || !final;
-                failed |= wrong > 0 || reverted > 0 || lost > 0;
+                incomplete |= !complete;
+                failed |= error;
                 controller.Reset();
             }
             Check(!incomplete, "all stamp trials completed with a stable marked tail");

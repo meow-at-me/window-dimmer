@@ -38,9 +38,12 @@ internal static partial class Program
                     var white = System.Drawing.Brushes.White;
                     g.FillRectangle(stamp > 0 ? black : white, 61, 32, 6, 16);
                     g.FillRectangle(stamp > 0 ? white : black, 67, 32, 6, 16);
+                    // Paint the fixed black mark last. A gray of 128 alone
+                    // would already pass the white marker's minimum of 110.
+                    g.FillRectangle(white, 53, 32, 8, 16);
                 }
                 g.FillRectangle(System.Drawing.Brushes.Black, 45, 32, 8, 16);
-                g.FillRectangle(System.Drawing.Brushes.White, 53, 32, 8, 16);
+                if (stamp == 0) g.FillRectangle(System.Drawing.Brushes.White, 53, 32, 8, 16);
                 g.DrawString("Restore sample 0123456789", System.Drawing.SystemFonts.DefaultFont,
                     System.Drawing.Brushes.White, 75, 30);
             }
@@ -67,6 +70,7 @@ internal static partial class Program
 
     private static void Latency(bool prepare, string[] args)
     {
+        if (args.Contains("--uncover")) RequireHostedUncover();
         _ = System.Windows.Application.Current ?? new System.Windows.Application
             { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         string file = Environment.ProcessPath!;
@@ -95,6 +99,7 @@ internal static partial class Program
             var frame = Frame(target.Hwnd);
             var p = new Point(frame.Left + 40, frame.Top + 40);
             Check(WindowFromPoint(p) == target.Hwnd, "latency sample unobstructed");
+            if (args.Contains("--uncover")) { Uncover(target, p); return; }
             if (args.Contains("--observe")) { ObserveRestore(controller, target); return; }
             if (args.Contains("--restore")) { RestoreTrials(controller, target, args.Contains("--full") ? 500 : 50); return; }
             if (args.Contains("--redraw")) { ProbeRedraw(target, p); return; }

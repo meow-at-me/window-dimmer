@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -149,7 +149,7 @@ jobs:
           Write-Host "Battery devices:" @(Get-CimInstance Win32_Battery).Count
           $engines = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue)
           Write-Host "GPU engine counters available:" $engines.Count
-          foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stamp.cs','Stress.cs','Browsers.cs','Backlog.cs') {
+          foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stamp.cs','Uncover.cs','Stress.cs','Browsers.cs','Backlog.cs') {
             Copy-Item tests/$file previous/tests -Force
           }
           Copy-Item ui/dist previous/ui/dist -Recurse
@@ -257,6 +257,11 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Engines.ps1 -Stamp
+      - name: Reveal a changing source under a separate opaque window
+        if: inputs.suite == 'uncover'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: dotnet run --project tests -c Release --no-build -- --uncover --strict
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:
