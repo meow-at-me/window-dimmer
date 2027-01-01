@@ -6,7 +6,9 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading;
+using System.Windows.Interop;
 using System.Windows.Threading;
+using Forms = System.Windows.Forms;
 using static WindowDimmer.Native;
 
 namespace WindowDimmer.Tests;
@@ -34,10 +36,12 @@ internal static partial class Program
         nint denied = 0;
         bool Protect(nint hwnd)
         {
-            // Always require real protection. Simulate a negative answer only
-            // while the protected layer is hidden.
+            // Inject failures only after protecting the still-hidden test layer.
             if (!ExcludeOwnLayer(hwnd)) return false;
-            if (IsWindowVisible(hwnd) || Interlocked.Exchange(ref refuse, 0) == 0) return true;
+            if (IsWindowVisible(hwnd)) return true;
+            int failure = Interlocked.Exchange(ref refuse, 0);
+            if (failure == 0) return true;
+            if (failure == 2) throw new System.ComponentModel.Win32Exception(31);
             denied = hwnd;
             deniedCount++;
             return false;
@@ -126,6 +130,36 @@ internal static partial class Program
         owner.Invoke(() => { engine.Changed -= Trace; });
         worker.Reset();
         Pump();
+
+        var notifications = Inspect<Forms.NativeWindow>(worker, "_notifications");
+        nint notify = notifications.Handle;
+        bool Owned() => IsWindow(notify) && GetWindowThreadProcessId(notify, out uint pid) != 0 &&
+            pid == Environment.ProcessId;
+        Check(Owned(), "worker notification window created");
+        int baseline = changes, messages = 0;
+        // Force exactly one Post() to return false without filling the system queue.
+        notifications.DestroyHandle();
+        Check(notifications.Handle == 0 && !IsWindow(notify), "notification window temporarily unavailable");
+        worker.Set(target, 95);
+        DispatchFor(TimeSpan.FromMilliseconds(100));
+        Check(changes == baseline + 1 && Applied(95) && !owner.Invoke(() => Inspect<bool>(worker, "_pending")),
+            "dispatcher fallback delivered one edit without the notification window");
+        notifications.CreateHandle(new Forms.CreateParams { Parent = -3 });
+        notify = notifications.Handle;
+        void Observe(ref MSG msg, ref bool handled)
+        {
+            if (msg.hwnd == notify && msg.message == 0x8001) messages++;
+        }
+        ComponentDispatcher.ThreadFilterMessage += Observe;
+        try
+        {
+            worker.Reset();
+            DispatchFor(TimeSpan.FromMilliseconds(100));
+        }
+        finally { ComponentDispatcher.ThreadFilterMessage -= Observe; }
+        Check(Owned() && messages == 1 && changes == baseline + 2 && Applied(100),
+            "recreated notification window delivered one posted reset");
+
         nint popup = owner.Invoke(() => Inspect<LevelPopup>(worker, "_popup").Handle);
         string path = Path.GetTempFileName();
         List<WindowItem> rows = [new(target, "Fixture", "Target", null)];
@@ -212,7 +246,7 @@ internal static partial class Program
             rows.Add(new(other, "Fixture", "Other", null));
             panel.Reload();
             bool transitions = true;
-            foreach (bool cross in new[] { false, true })
+            foreach (var (cross, generalFailure) in new[] { (false, false), (true, false), (false, true) })
             {
                 worker.Reset();
                 Verify(100, "");
@@ -222,9 +256,17 @@ internal static partial class Program
                 int start = errors.Count, priorDenials = owner.Invoke(() => deniedCount);
                 owner.Invoke(() => { engine.Error += native.Add; });
                 bool rejected;
+                string first = "";
                 try
                 {
-                    // No dispatcher turn between the two writes.
+                    // No UI dispatcher turn between failure, refusal and recovery.
+                    if (generalFailure)
+                    {
+                        Interlocked.Exchange(ref refuse, 2);
+                        worker.Set(target, 125);
+                        first = worker.Warning;
+                        Check(first.Contains("could not brighten") && Applied(100), "general brightening failure");
+                    }
                     Interlocked.Exchange(ref refuse, 1);
                     worker.Set(target, 125);
                     rejected = worker.Warning == refusal && Applied(100) &&
@@ -238,15 +280,16 @@ internal static partial class Program
                 Until(() => Eval(pair) == "true", "two rows after capture refusal and recovery");
                 Pump(80);
                 var delivered = errors.Skip(start).ToArray();
-                transitions &= delivered.SequenceEqual(native);
-                Console.WriteLine($"WORKER WARNING success={(cross ? "B" : "A")} before-pump={beforePump} " +
+                var expected = generalFailure ? new[] { first, refusal, "" } : new[] { refusal, "" };
+                transitions &= beforePump == 0 && delivered.SequenceEqual(native);
+                Console.WriteLine($"WORKER WARNING success={(cross ? "B" : "A")} general={generalFailure} before-pump={beforePump} " +
                     $"native={native.Count} ui={delivered.Length} ordered={delivered.SequenceEqual(native)}");
-                Check(rejected && native.SequenceEqual(new[] { refusal, "" }) && worker.Warning == "" &&
+                Check(rejected && native.SequenceEqual(expected) && worker.Warning == "" &&
                     worker.Count == 1 && worker.Level(success) == 95 && worker.Level(original) == 100 &&
                     owner.Invoke(() => NativeLevel(95, success) && engine.Overlay(original) == 0 && engine.Warning == "") &&
                     Eval(pair) == "true", "only the successful target keeps a protected adjustment");
             }
-            Check(transitions, "UI observers receive refusal then recovery for both same and different targets");
+            Check(transitions, "UI observers receive capture refusal then recovery even after a general failure");
             worker.Reset();
             rows.RemoveAt(1);
             panel.Reload();
@@ -271,7 +314,7 @@ internal static partial class Program
         nint listener = owner.Invoke(() => Inspect<System.Windows.Forms.NativeWindow>(input, "_listener").Handle);
         worker.Set(target, 125); // Leave a delivery queued on the UI while shutting down.
         nint layer = owner.Invoke(() => engine.Overlay(target));
-        Check(Applied(125) && IsWindow(listener) && owner.Invoke(() => Inspect<bool>(worker, "_pending")),
+        Check(Applied(125) && IsWindow(listener) && Owned() && owner.Invoke(() => Inspect<bool>(worker, "_pending")),
             "live layer and input listener with a pending UI update");
         int prior = changes;
         var stop = Stopwatch.StartNew();
@@ -280,6 +323,7 @@ internal static partial class Program
         Pump();
         Check(owner.HasShutdownFinished && mouse.HasShutdownFinished && !ownerThread.IsAlive && !mouseThread.IsAlive &&
             layer != 0 && !IsWindow(layer) && !IsWindow(popup) && !IsWindow(listener) && changes == prior &&
+            notifications.Handle == 0 && !IsWindow(notify) &&
             GetWindowDisplayAffinity(target.Hwnd, out var source) && source == 0,
             $"clean shutdown with queued delivery in {stop.Elapsed.TotalMilliseconds:F2} ms");
         Console.WriteLine("WORKER-CHECKS COMPLETE");

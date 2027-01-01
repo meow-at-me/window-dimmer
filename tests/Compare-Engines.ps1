@@ -2,7 +2,7 @@
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
       [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover,
       [switch] $Indicator, [switch] $FastFilter, [switch] $NativeClock, [switch] $ShiftPaint,
-      [switch] $MultiClock)
+      [switch] $MultiClock, [switch] $IdleCost)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -11,6 +11,7 @@ if ($Repaint) { $variants = 'control','pulse','deferred' }
 if ($Observe) { $variants = 'control','pulse','single','deferred' }
 if ($Stamp) { $variants = 'control','nexttick','pulse' }
 if ($ShiftPaint) { $variants = 'control','shiftpaint' }
+if ($IdleCost) { $variants = 'baseline','current' }
 if ($Present) { $variants = 'control','invalidate','synchronous','queued' }
 if ($Reapply) { $variants = 'control','bounded' }
 if ($Keyed) { $variants = 'control','keyed' }
@@ -167,13 +168,22 @@ function New-RendererBuild([string] $variant) {
         Set-Content $file $source.Replace($entry, 'if (args.Contains("--indicator-trial")) { IndicatorTrial(); return 0; } ' + $entry)
         if ($variant -ne 'combined') { Set-IndicatorTrial -Base $base -Variant $variant }
     }
-    if ($NativeClock -or $MultiClock) {
-        $fixture = if ($MultiClock) { 'MultiClock' } else { 'RedrawCost' }
-        $flag = if ($MultiClock) { '--multiclock' } else { '--redraw-cost' }
+    if ($IdleCost -and $variant -eq 'baseline') {
+        foreach ($file in 'Brightness.cs','DimmerPanel.cs','Shortcuts.cs') {
+            Copy-Item "previous/src/$file" "$base/src/" -Force
+        }
+    }
+    if ($NativeClock -or $MultiClock -or $IdleCost) {
+        $fixture = if ($MultiClock) { 'MultiClock' } elseif ($IdleCost) { 'IdleCost' } else { 'RedrawCost' }
+        $flag = if ($MultiClock) { '--multiclock' } elseif ($IdleCost) { '--idle-cost' } else { '--redraw-cost' }
         Copy-Item "experiments/qa/$fixture.cs" "$base/tests/"
         $file = "$base/tests/Program.cs"
         $source = Get-Content $file -Raw
         $entry = 'if (args.Contains("--latency-target"))'
+        if ($IdleCost) {
+            Copy-Item experiments/qa/PanelKeys.cs "$base/tests/"
+            $source = $source.Replace($entry, 'if (args.Contains("--panel-keys")) { PanelKeys(); return 0; } ' + $entry)
+        }
         if ([regex]::Matches($source, [regex]::Escape($entry)).Count -ne 1) { throw 'Test entry point changed' }
         Set-Content $file $source.Replace($entry, ('if (args.Contains("{0}")) {{ {1}(); return 0; }} ' -f $flag, $fixture) + $entry)
         if ($variant -eq 'nativeclock') { Set-RedrawTimer -Base $base }
@@ -186,7 +196,7 @@ function New-RendererBuild([string] $variant) {
     Write-Host "SOURCE $variant $size bytes of C#"
 }
 function Invoke-RendererTrial($name, $pass, $test) {
-    $log = "artifacts/variants/$name/$pass-$($test.Split(' ')[0]).log"
+    $log = "artifacts/variants/$name/$pass-$($test.Replace(' ', '_')).log"
     Write-Host "TRIAL $name $pass $test"
     $proc = Start-Process dotnet -ArgumentList "$($built[$name]) $test" -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     try {
@@ -237,6 +247,11 @@ function Invoke-RendererTrial($name, $pass, $test) {
             @($lines -match '^REDRAW-COST phase=').Count -ne 8)) { throw 'Incomplete timer measurement' }
         if ($test -eq '--multiclock' -and ($lines -notcontains 'MULTICLOCK COMPLETE' -or
             @($lines -match '^MULTICLOCK phase=').Count -ne 12)) { throw 'Incomplete multi-window test' }
+        if ($test -eq '--idle-cost' -and ($lines -notcontains 'IDLE-COST COMPLETE' -or
+            @($lines -match '^IDLE-COST (pause|wheel|closed) ').Count -ne 6)) { throw 'Incomplete input and pause test' }
+        if ($test -like '--panel-keys*' -and @($lines -match '^LIFECYCLE reopens=12 .* lists=12 ').Count -ne 2) {
+            throw 'Missing reopen sequence'
+        }
         if ($Indicator) {
             $images = @($lines -match '^INDICATOR RENDER ' | Sort-Object -Unique)
             if ($images.Count -ne 6 -or !($lines -match '^INDICATOR HIDE ') -or !($lines -match '^INDICATOR BENCH ')) {
@@ -259,6 +274,7 @@ foreach ($pass in 1,2) {
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
         $tests = if ($Indicator) { '--indicator-trial' }
+                 elseif ($IdleCost) { '--idle-cost','--panel-keys --lifecycle' }
                  elseif ($NativeClock -and $env:DIMMER_PHASE -eq 'cost') { '--redraw-cost' }
                  elseif ($MultiClock -and $env:DIMMER_PHASE -eq 'cost') { '--multiclock' }
                  elseif ($NativeClock -or $MultiClock) { '--redraw','--restore','--probe --stamp --strict','--capture --text' }
