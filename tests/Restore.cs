@@ -201,7 +201,8 @@ internal static partial class Program
                     delays.Add(delay);
                     Pump(15);
                 }
-                Console.WriteLine($"REDRAW {level}% correct={delays.Count}/32 first-not-ready={badFirst}");
+                int attempted = Math.Min(32, delays.Count + 1);
+                Console.WriteLine($"REDRAW {level}% correct={delays.Count}/{attempted} planned=32 first-not-ready={badFirst}");
                 if (delays.Count > 0) Report($"source change to sampled color at {level}%", delays);
             }
             Check(missed == 0, "every source change reached the expected level");

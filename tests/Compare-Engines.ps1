@@ -49,14 +49,16 @@ function New-RendererBuild([string] $variant) {
         $new = switch ($variant) {
             'sized' {
                 # Keep the dimensions only. Always unbind the old source on reset.
-                $old.Replace(@'
+                $clear = @'
         _frame = default;
         return SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate) &&
             MagSetWindowSource(_control, new Rect(-32000, -32000, -31999, -31999));
-'@, @'
+'@
+                $preserve = @'
         _frame = new Rect(-32000, -32000, -32000 + Math.Max(1, _frame.Width), -32000 + Math.Max(1, _frame.Height));
         return MagSetWindowSource(_control, _frame);
-'@)
+'@
+                $old.Replace($clear.ReplaceLineEndings("`n"), $preserve.ReplaceLineEndings("`n"))
             }
             'reverse' {
                 $line = '            if (!MagSetWindowSource(_control, frame)) return false;'
