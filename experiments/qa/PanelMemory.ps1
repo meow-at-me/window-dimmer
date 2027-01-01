@@ -16,7 +16,13 @@ if (!('PanelMemoryProbe' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class PanelMemoryProbe {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out Rect frame, int bytes);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr h, StringBuilder text, int capacity);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr FindWindowEx(IntPtr parent, IntPtr prev, string cls, string title);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
@@ -34,23 +40,35 @@ public static class PanelMemoryProbe {
             if (Owned(h, pid) && IsWindowVisible(h)) return h;
         return IntPtr.Zero;
     }
-    public static void Adjust(int pid, IntPtr fixture, int level) {
+    public static void RequireForeground(IntPtr fixture) {
+        if (!Owned(fixture, Environment.ProcessId) || GetForegroundWindow() != fixture)
+            throw new InvalidOperationException("Fixture changed or lost focus.");
+    }
+    public static void Step(int pid, IntPtr fixture, int level) {
         // Exercise Shortcuts.OnHotKey on this app only. No system-wide key injection.
         IntPtr listener = FindWindowEx((IntPtr)(-3), IntPtr.Zero, null, "WindowDimmer.Input");
         int index = level > 100 ? 0 : 1;
-        for (int i = 0; i < Math.Abs(level - 100); i += 5)
-            if (GetForegroundWindow() != fixture || !Owned(listener, pid) ||
-                !PostMessage(listener, 0x0312, (IntPtr)(0x4d00 + index), (IntPtr)(((0x21 + index) << 16) | 3)))
-                throw new InvalidOperationException("Fixture lost focus or the app hotkey listener is unavailable.");
+        RequireForeground(fixture);
+        if (!Owned(listener, pid) ||
+            !PostMessage(listener, 0x0312, (IntPtr)(0x4d00 + index), (IntPtr)(((0x21 + index) << 16) | 3)))
+            throw new InvalidOperationException("The app hotkey listener is unavailable.");
     }
     public static bool Adjusted(int pid, IntPtr fixture, int level) {
         IntPtr shade = GetWindow(fixture, 3); // GW_HWNDPREV
-        return IsWindowVisible(fixture) && Owned(shade, pid) && IsWindowVisible(shade)
+        if (!Owned(fixture, Environment.ProcessId) || !IsWindowVisible(fixture) ||
+            !Owned(shade, pid) || !IsWindowVisible(shade)) return false;
+        var name = new StringBuilder(64);
+        IntPtr magnifier = FindWindowEx(shade, IntPtr.Zero, "Magnifier", null);
+        // DWM reports both frames in physical pixels. Opposite steps have identical alpha.
+        return GetClassName(shade, name, name.Capacity) != 0 && name.ToString() == "WindowDimmer.Shade"
+            && DwmGetWindowAttribute(fixture, 9, out Rect frame, 16) == 0
+            && DwmGetWindowAttribute(shade, 9, out Rect bounds, 16) == 0
+            && frame.Right > frame.Left && frame.Bottom > frame.Top && frame.Equals(bounds)
             && GetWindowDisplayAffinity(fixture, out uint source) && source == 0
             && GetWindowDisplayAffinity(shade, out uint mask) && mask == 0x11
             && GetLayeredWindowAttributes(shade, out _, out byte alpha, out uint flags) && (flags & 2) != 0
             && alpha == (Math.Abs(level - 100) * 255 + 50) / 100
-            && IsWindowVisible(FindWindowEx(shade, IntPtr.Zero, "Magnifier", null)) == (level > 100);
+            && (level > 100 ? Owned(magnifier, pid) && IsWindowVisible(magnifier) : magnifier == IntPtr.Zero);
     }
 }
 '@
@@ -107,6 +125,7 @@ function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
         }
         if ($found.Count -eq 2) { return $h }
     }
+    $clock.Stop()
     Write-Host "PAIR build=$build phase=$phase hidden_ms=$hiddenMs interactive_ms=$($clock.ElapsedMilliseconds)"
     Wait-Fixture 1000
     Measure-Pair $phase $true
@@ -116,13 +135,16 @@ function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
 function Invoke-PanelAction([IntPtr]$panel, [string]$action) {
     $query = [PropertyCondition]::new([AutomationElement]::NameProperty, $action)
     $button = [AutomationElement]::FromHandle($panel).FindFirst([TreeScope]::Descendants, $query)
-    $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    $invoke = $button.GetCurrentPattern([InvokePattern]::Pattern)
+    if ($app.HasExited -or [PanelMemoryProbe]::Panel($app.Id) -ne $panel) { throw "Panel changed before $action" }
+    $invoke.Invoke()
 }
 
 $documentQuery = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Document)
 $sliderQuery = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Slider)
 $forms = @()
-$levels = @{}
+$levels = [hashtable]::new([StringComparer]::Ordinal)
+$processName = [Process]::GetCurrentProcess().ProcessName
 try {
     foreach ($level in 50,125) {
         $form = [Form]::new()
@@ -137,7 +159,8 @@ try {
         $label.Text = "Keep this window at $level% while the panel is hidden."
         $form.Controls.Add($label)
         $form.Show()
-        $levels["$([Process]::GetCurrentProcess().ProcessName) $([char]0x2014) $($form.Text)"] = $level
+        # ui/main.tsx builds the slider name from WindowCatalog's app name and the title.
+        $levels["$processName $([char]0x2014) $($form.Text)"] = $level
     }
     foreach ($build in $Builds) {
         $exe = (Resolve-Path "$PSScriptRoot\..\..\artifacts\$build\WindowDimmer.exe").Path
@@ -151,10 +174,20 @@ try {
             Wait-Fixture 6000
             Get-DimmerMemory "$build tray"
             foreach ($form in $forms) {
+                $fixture = $form.Handle
                 $form.Activate()
                 Wait-Fixture 100
-                [PanelMemoryProbe]::Adjust($app.Id, $form.Handle, $form.Tag)
-                $null = Wait-Probe $form.Text { [PanelMemoryProbe]::Adjusted($app.Id, $form.Handle, $form.Tag) }
+                $delta = if ($form.Tag -gt 100) { 5 } else { -5 }
+                $next = 100
+                while ($next -ne $form.Tag) {
+                    $next += $delta
+                    [PanelMemoryProbe]::Step($app.Id, $fixture, $next)
+                    $null = Wait-Probe "$($form.Text) at $next%" {
+                        if ($form.Handle -ne $fixture) { throw 'Fixture HWND changed' }
+                        [PanelMemoryProbe]::RequireForeground($fixture)
+                        [PanelMemoryProbe]::Adjusted($app.Id, $fixture, $next)
+                    }
+                }
             }
             Wait-Fixture 1500
             Measure-Pair 'adjusted' $false
