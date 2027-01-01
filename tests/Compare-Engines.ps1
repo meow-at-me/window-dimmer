@@ -1,7 +1,7 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
       [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover,
-      [switch] $Indicator)
+      [switch] $Indicator, [switch] $FastFilter)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -20,6 +20,7 @@ if ($Dynamic) {
     . ./experiments/graphics/filter/Dynamic.ps1
     $variants = 'control','dynamic','prefilter'
     if ($QuickCover) { $variants += 'known' }
+    if ($FastFilter) { $variants = 'control','prefilter','eventsfilter','eventpaint','late' }
 }
 if ($Indicator) {
     . ./experiments/performance/indicator/Timer.ps1
@@ -129,7 +130,7 @@ function New-RendererBuild([string] $variant) {
         Set-Content $file $new
     }
     if ($Paint) { Set-PaintProbe -Base $base -Variant $variant }
-    if ($variant -in 'dynamic','prefilter') { Set-DynamicFilter -Base $base -Variant $variant }
+    if ($variant -in 'dynamic','prefilter','eventsfilter','eventpaint') { Set-DynamicFilter -Base $base -Variant $variant }
     if ($Indicator) {
         Copy-Item experiments/qa/IndicatorTrial.cs "$base/tests/"
         $file = "$base/tests/Program.cs"
@@ -216,7 +217,8 @@ foreach ($pass in 1,2) {
         if (!$built.ContainsKey($name)) { continue }
         $tests = if ($Indicator) { '--indicator-trial' }
                  elseif ($QuickCover) {
-                    $option = if ($name -eq 'known') { ' --filter' } else { '' }
+                    $option = if ($name -eq 'known') { ' --filter' }
+                              elseif ($name -eq 'late') { ' --filter-late' } else { '' }
                     "--uncover --quick-cover --strict$option"
                  }
                  elseif ($Dynamic) { '--uncover --strict','--capture --text','--probe --stamp --strict','--power' }

@@ -2,7 +2,7 @@
 function Set-DynamicFilter {
     param(
         [Parameter(Mandatory)][string] $Base,
-        [Parameter(Mandatory)][ValidateSet('dynamic','prefilter')][string] $Variant
+        [Parameter(Mandatory)][ValidateSet('dynamic','prefilter','eventsfilter','eventpaint')][string] $Variant
     )
     $ErrorActionPreference = 'Stop'
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
@@ -139,6 +139,61 @@ __OVERLAP__
 '@
     $light = & $once $light '    public void Stop() => _redraw.Stop();' $stop
     $light = & $once $light '        return SetWindowPos(_control, 0, 0, 0, 1, 1,' '        return !_filterFailed && SetWindowPos(_control, 0, 0, 0, 1, 1,'
+
+    if ($Variant -in 'eventsfilter','eventpaint') {
+        # Use the existing Render operation. A mixed batch must still run the
+        # regular refresh, including any tracked restore or z-order repair.
+        $brightness = & $once $brightness '    private bool _pending;' '    private bool _pending, _filtersOnly;'
+        $batch = @'
+        bool filtersOnly = false;
+        if (type is 3 or 0x8004) target = default;
+'@
+        $brightness = & $once $brightness '        if (type is 3 or 0x8004) target = default;' $batch
+        $foreign = @'
+        else if (target == default)
+        {
+            // Minimize end, show, uncloak. The existing version bump covers
+            // further events while a filter or full refresh is already queued.
+            if (type is not (23 or 0x8002 or 0x8018) || (_pending && _pendingTarget == default) ||
+                hwnd == 0 || GetAncestor(hwnd, 2) != hwnd) return;
+            foreach (var layer in _shades.Values)
+                if (layer.Level > 100) { filtersOnly = true; break; }
+            if (!filtersOnly) return;
+        }
+'@
+        $brightness = & $once $brightness '        else if (target == default) return;' $foreign
+        $merge = @'
+            _filtersOnly &= filtersOnly;
+            if (_pendingTarget != target) _pendingTarget = default;
+'@
+        $brightness = & $once $brightness '            if (_pendingTarget != target) _pendingTarget = default;' $merge
+        $queue = @'
+        _filtersOnly = filtersOnly;
+        _pendingTarget = target;
+'@
+        $brightness = & $once $brightness '        _pendingTarget = target;' $queue
+        $dispatch = @'
+            if (_filtersOnly)
+            {
+                foreach (var watched in _tracked ??= [.. _shades.Keys])
+                    if (_shades.TryGetValue(watched, out var layer) && layer.Level > 100 && IsWindowVisible(layer.Handle))
+                        RefreshOne(watched, false);
+            }
+            else if (_pendingTarget == default) Refresh(checkClip: false);
+'@
+        $brightness = & $once $brightness '            if (_pendingTarget == default) Refresh(checkClip: false);' $dispatch
+    }
+    if ($Variant -eq 'eventpaint') {
+        # ApplyFilter swaps buffers only when a different list was accepted.
+        # A move or first display already invalidates below. Tick and Stop are unchanged.
+        $paint = @'
+            var before = _installed;
+            if (!UpdateFilter(target, previous, frame)) return false;
+            if (before != _installed && !moved && _redraw.IsEnabled)
+                InvalidateRect(_control, 0, false);
+'@
+        $light = & $once $light '            if (!UpdateFilter(target, previous, frame)) return false;' $paint
+    }
 
     Set-Content -LiteralPath "$root/src/Lightness.cs" -Value $light -Encoding utf8 -NoNewline
     Set-Content -LiteralPath "$root/src/Shade.cs" -Value $shade -Encoding utf8 -NoNewline

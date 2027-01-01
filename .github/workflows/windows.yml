@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup, indicator, loading, typing, worker]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -136,7 +136,7 @@ jobs:
            || inputs.suite == 'loading' && '["current","defer","prepared"]'
            || inputs.suite == 'worker' && '["current","worker","default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'heap' && '["pair-forward","pair-reverse","input-0","input-6","input-9"]'
-           || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
+           || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick","fastfilter"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
@@ -340,11 +340,11 @@ jobs:
           DIMMER_COVER: ${{ matrix.mode }}
         run: .\tests\Compare-Engines.ps1 -Paint
       - name: Discover overlapping windows and compare against unfiltered magnification
-        if: inputs.suite == 'dynamic' || inputs.suite == 'quick'
+        if: contains(fromJSON('["dynamic","quick","fastfilter"]'), inputs.suite)
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_COVER: ${{ matrix.mode }}
-        run: .\tests\Compare-Engines.ps1 -Dynamic ${{ inputs.suite == 'quick' && '-QuickCover' || '' }}
+        run: .\tests\Compare-Engines.ps1 -Dynamic ${{ inputs.suite == 'fastfilter' && '-QuickCover -FastFilter' || inputs.suite == 'quick' && '-QuickCover' || '' }}
       - name: Exclude only the synthetic foreground window from magnification
         if: inputs.suite == 'filter'
         env:

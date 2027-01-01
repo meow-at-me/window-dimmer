@@ -267,7 +267,22 @@ internal static partial class Program
                             }
                             void ObserveCover()
                             {
-                                while (ReadStamp(dst, point, sign) != null || !Solid())
+                                // Keep CAPTUREBLT for both observations. These five exact
+                                // cover pixels already rule out the white source marker.
+                                nint src = GetDC(0);
+                                Require(src != 0, "screen DC unavailable");
+                                try { CheckCoverage(src); }
+                                finally { ReleaseDC(0, src); }
+                            }
+                            void CheckCoverage(nint src)
+                            {
+                                bool Covered()
+                                {
+                                    Require(BitBlt(dst, 0, 0, StampWidth, 1, src, point.X, point.Y, 0x40cc0020),
+                                        "cover pixels unavailable");
+                                    return Solid();
+                                }
+                                while (!Covered())
                                     Require(clock.ElapsedMilliseconds < 400, "opaque stripe never observed");
                                 toOpaque.Add(clock.Elapsed.TotalMilliseconds);
                                 clock.Restart();
@@ -283,7 +298,7 @@ internal static partial class Program
                                 if (dwell > 2)
                                     while (clock.ElapsedMilliseconds < dwell) Thread.Sleep(1);
                                 double start = clock.Elapsed.TotalMilliseconds;
-                                Require(ReadStamp(dst, point, sign) == null && Solid(), "cover lost before release");
+                                Require(Covered(), "cover lost before release");
                                 confirmation.Add(clock.Elapsed.TotalMilliseconds - start);
                                 while (clock.ElapsedMilliseconds < dwell) Thread.Yield();
                                 Verify(true, false);
