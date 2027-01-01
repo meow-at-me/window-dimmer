@@ -1,5 +1,6 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
-param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply, [switch] $Keyed, [switch] $Paint)
+param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
+      [switch] $Keyed, [switch] $Paint, [switch] $Present)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -7,6 +8,7 @@ if ($Tuning) { $variants = 'control','sized','reverse','slow','automatic' }
 if ($Repaint) { $variants = 'control','pulse','deferred' }
 if ($Observe) { $variants = 'control','pulse','single','deferred' }
 if ($Stamp) { $variants = 'control','nexttick','pulse' }
+if ($Present) { $variants = 'control','invalidate','synchronous','queued' }
 if ($Reapply) { $variants = 'control','bounded' }
 if ($Keyed) { $variants = 'control','keyed' }
 if ($Paint) {
@@ -52,7 +54,30 @@ function New-RendererBuild([string] $variant) {
         if ($single -eq $pulse) { throw 'Pulse schedule has changed' }
         Set-Content "$base/src/Lightness.cs" $single
     }
-    if ($variant -in 'mag','dwm','deferred') {
+    if ($variant -in 'invalidate','synchronous','queued') {
+        # Keep the previous source binding. Compare exactly one extra request
+        # at show time with one after the dispatcher has serviced higher priorities.
+        $file = "$base/src/Lightness.cs"
+        $old = Get-Content $file -Raw
+        $action = switch ($variant) {
+            'invalidate' { 'InvalidateRect(_control, 0, false);' }
+            'synchronous' { 'if (!RedrawWindow(_control, 0, 0, 0x121)) throw new Win32Exception();' }
+            'queued' { 'Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (!_disposed && _redraw.IsEnabled && IsWindowVisible(_host)) InvalidateRect(_control, 0, false);
+        });' }
+        }
+        $method = @"
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RedrawWindow(nint window, nint rect, nint region, uint flags);
+    public void Present() { $action }
+
+"@
+        $anchor = '    public void Stop()'
+        if (!$action -or !$old.Contains($anchor)) { throw 'Missing show-time action' }
+        Set-Content $file $old.Replace($anchor, $method + $anchor)
+    }
+    if ($variant -in 'mag','dwm','deferred','invalidate','synchronous','queued') {
         $file = "$base/src/Shade.cs"
         $text = Get-Content $file -Raw
         $new = if ($variant -eq 'dwm') {
@@ -158,7 +183,7 @@ foreach ($pass in 1,2) {
                     $option = if ($name -eq 'bounded') { ' --bounded' } else { '' }
                     "--reapply$option","--reapply --colors$option",'--latency','--capture --text','--probe --stamp --strict'
                  }
-                 elseif ($Stamp) { '--probe --stamp --strict','--observe','--capture --text' }
+                 elseif ($Stamp -or $Present) { '--probe --stamp --strict','--observe','--capture --text' }
                  elseif ($Observe) { '--observe','--probe --strict' }
                  elseif ($Repaint -and $pass -eq 1) { '--probe --strict','--restore','--redraw','--capture --text','--focus','--backlog' }
                  elseif ($Repaint) { '--probe --strict','--restore','--latency' }
