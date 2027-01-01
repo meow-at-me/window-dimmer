@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -164,21 +164,42 @@ jobs:
           }
           if ($failed.Count) { throw "Failed comparisons $failed" }
       - name: Real desktop input into a disposable text editor
-        if: inputs.suite == 'live' || inputs.suite == 'menu'
-        timeout-minutes: 7
+        if: inputs.suite == 'live' || inputs.suite == 'menu' || inputs.suite == 'dispatch'
+        timeout-minutes: 12
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
-          DIMMER_CHORD: ${{ matrix.mode }}
+          DIMMER_CHORD: ${{ inputs.suite == 'dispatch' && 'default' || matrix.mode }}
+          COMPARE_QUEUE: ${{ inputs.suite == 'dispatch' }}
         run: |
           .\build.ps1 -UseBuiltPanel -SkipInstaller
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = 'artifacts/release/WindowDimmer.exe'
+          if ($env:COMPARE_QUEUE -eq 'true') {
+            Copy-Item $app 'artifacts/input.exe'
+            $keys = Get-Content src/Shortcuts.cs -Raw
+            $candidate = $keys.Replace('DispatcherPriority.Input', 'DispatcherPriority.Normal')
+            if ($keys -eq $candidate) { throw 'Shortcut dispatch has changed' }
+            Set-Content src/Shortcuts.cs $candidate
+            .\build.ps1 -UseBuiltPanel -SkipInstaller
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Copy-Item $app 'artifacts/normal.exe'
+            Set-Content src/Shortcuts.cs $keys
+          }
           Copy-Item experiments/qa/LiveInput.cs tests
           Copy-Item experiments/qa/ConcurrentInput.cs tests
           $entry = 'if (args.Contains("--latency-target"))'
           $code = Get-Content tests/Program.cs -Raw
           if (!$code.Contains($entry)) { throw 'Test entry point changed' }
           $code.Replace($entry, 'if (args.Contains("--live-input")) { LiveInput(); return 0; } ' + $entry) | Set-Content tests/Program.cs
-          dotnet run --project tests -c Release -- --live-input
+          dotnet build tests -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $order = if ($env:COMPARE_QUEUE -eq 'true') { 'input','normal','normal','input' } else { 'release' }
+          foreach ($mode in $order) {
+            Write-Host "QUEUE $mode"
+            if ($mode -ne 'release') { Copy-Item "artifacts/$mode.exe" $app -Force }
+            dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --live-input
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Separate first and repeated boost costs
         if: inputs.suite == 'trace'
         env:
