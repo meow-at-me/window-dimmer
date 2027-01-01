@@ -114,6 +114,7 @@ jobs:
         mode: >-
           ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]'
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
+           || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
@@ -213,6 +214,7 @@ jobs:
         timeout-minutes: 5
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_SURFACE: ${{ matrix.mode }}
         run: |
           Copy-Item experiments/qa/BrowserCapture.cs tests
           $entry = 'if (args.Contains("--latency-target"))'

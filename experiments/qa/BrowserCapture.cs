@@ -34,7 +34,7 @@ internal static partial class Program
             {
                 int value = i switch
                 {
-                    0 => 0, 1 => 255, 2 => 96, 3 => 128,
+                    0 => 0, 1 => 255, 2 or 3 => ((i + Sequence) & 1) == 0 ? 96 : 128,
                     _ => ((Sequence >> (i - 4)) & 1) * 255
                 };
                 using var brush = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(value, value, value));
@@ -56,7 +56,7 @@ internal static partial class Program
     private static extern nint CaptureChild(nint parent, nint after, string name, string? caption);
 
     // CI entry point: return BrowserCapture(). Exit 77 is an unverified
-    // environment, never a successful test. A failed comparison wins over 77.
+    // environment, never a successful test. Each surface runs on its own VM.
     private static int BrowserCapture()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
@@ -72,28 +72,27 @@ internal static partial class Program
             Console.WriteLine("UNVERIFIED Chrome and a single isolated monitor are required");
             return 77;
         }
-        int result = 0;
-        foreach (string surface in new[] { "window", "monitor" })
+        string? surface = Environment.GetEnvironmentVariable("DIMMER_SURFACE");
+        if (surface is not ("window" or "monitor"))
+            throw new InvalidOperationException("Expected exactly one capture surface.");
+        var folder = Directory.CreateTempSubdirectory("WindowDimmer-");
+        try
         {
-            var folder = Directory.CreateTempSubdirectory("WindowDimmer-");
-            try
-            {
-                MeasureBrowserCapture(chrome, surface, folder);
-                Console.WriteLine($"PASS Chrome {surface} capture retained both source grays at 100/50/125/100%");
-            }
-            catch (CaptureUnavailable e)
-            {
-                Console.WriteLine($"UNVERIFIED Chrome {surface} capture {e.Message}");
-                if (result == 0) result = 77;
-            }
-            catch (Exception e)
-            {
-                Console.WriteLine($"FAIL Chrome {surface} capture {e.GetType().Name} {e.Message}");
-                result = 1;
-            }
-            finally { RemoveProfile(folder); }
+            MeasureBrowserCapture(chrome, surface, folder);
+            Console.WriteLine($"PASS Chrome {surface} capture retained both source grays at 100/50/125/100%");
+            return 0;
         }
-        return result;
+        catch (CaptureUnavailable e)
+        {
+            Console.WriteLine($"UNVERIFIED Chrome {surface} capture {e.Message}");
+            return 77;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"FAIL Chrome {surface} capture {e.GetType().Name} {e.Message}");
+            return 1;
+        }
+        finally { RemoveProfile(folder); }
     }
 
     private static void MeasureBrowserCapture(string chrome, string surface, DirectoryInfo folder)
@@ -232,11 +231,13 @@ internal static partial class Program
                     }
                     if (status is ["unavailable", ..])
                         throw new CaptureUnavailable("picker, secure context or requested display surface unavailable");
+                    if (status is ["gap", ..]) throw new CaptureUnavailable("muted track or missing video callback");
                     if (status is ["error", ..]) throw new InvalidOperationException("Captured marker changed or stream stopped");
                     if (status is not ["sample", var tag, var first, var second, ..] ||
                         !int.TryParse(tag, out int current) || current != sequence ||
                         !int.TryParse(first, out int a) || !int.TryParse(second, out int b)) return false;
                     if (!Uncovered()) throw new CaptureUnavailable("source geometry or visibility changed");
+                    if ((sequence & 1) != 0) (a, b) = (b, a);
                     if (sequence == 0) (referenceA, referenceB) = (a, b);
                     if (Math.Abs(a - 96) > 4 || Math.Abs(b - 128) > 4 ||
                         Math.Abs(a - referenceA) > 4 || Math.Abs(b - referenceB) > 4)
@@ -250,14 +251,17 @@ internal static partial class Program
             Observe(100, 0);
             controller.Prepare();
             int sequence = 0;
+            nint prior = 0;
             foreach (int level in new[] { 100, 50, 125, 100 })
             {
                 controller.Set(target, level);
                 Pump(200);
-                for (int i = 0; i < 3; i++)
+                var layer = controller.Overlay(target);
+                void VerifyLayer()
                 {
-                    nint layer = controller.Overlay(target);
-                    if (level == 100) Check(layer == 0, "unadjusted source");
+                    if (controller.Overlay(target) != layer || controller.Level(target) != level)
+                        throw new InvalidOperationException("Layer or target level changed during capture");
+                    if (level == 100) Check(layer == 0 && (prior == 0 || !IsWindowVisible(prior)), "unadjusted source");
                     else
                     {
                         CheckLayer(layer, level, "protected source overlay");
@@ -267,8 +271,14 @@ internal static partial class Program
                     }
                     Check(GetWindowDisplayAffinity(marks.Handle, out var mode) && mode == 0,
                         "the synthetic source remains capturable");
-                    Observe(level, ++sequence);
                 }
+                for (int i = 0; i < 3; i++)
+                {
+                    VerifyLayer();
+                    Observe(level, ++sequence);
+                    VerifyLayer();
+                }
+                prior = layer;
             }
         }
         finally
@@ -292,11 +302,10 @@ internal static partial class Program
             <script nonce="{{{nonce}}}">
             const button = document.querySelector('button')
             const report = (...parts) => document.title = '{{{token}}}|' + parts.join('|') + '|'
-            let started = false, stream, timer, armed = false, done = false, lastTag = 0
+            let started = false, stream, armed = false, done = false, lastTag = 0, presented = 0
             function stop(reason) {
               if (done) return
               done = true
-              clearInterval(timer)
               if (stream) for (const t of stream.getTracks()) t.stop()
               if (reason) report(reason)
             }
@@ -329,6 +338,7 @@ internal static partial class Program
                 if (!track || track.getSettings().displaySurface !== surface || stream.getAudioTracks().length)
                   return stop('unavailable')
                 track.onended = () => stop(armed ? 'error' : 'unavailable')
+                track.onmute = () => { if (armed) stop('gap') }
                 const v = document.createElement('video')
                 v.muted = true
                 v.srcObject = stream
@@ -341,9 +351,14 @@ internal static partial class Program
                 c.width = 8
                 c.height = 1
                 const g = c.getContext('2d', {willReadFrequently:true})
-                timer = setInterval(() => {
+                const sample = (_, frame) => {
                   try {
-                    if (done || v.readyState < 2) return
+                    if (done) return
+                    if (armed && (track.muted || v.readyState < 2 || frame.presentedFrames !== presented + 1))
+                      return stop('gap')
+                    presented = frame.presentedFrames
+                    v.requestVideoFrameCallback(sample)
+                    if (track.muted || v.readyState < 2) return
                     if (track.getSettings().displaySurface !== surface) return stop('error')
                     const sx = v.videoWidth / {{{source.Width}}}, sy = v.videoHeight / {{{source.Height}}}
                     if (Math.abs(sx / sy - 1) > .02) return stop(armed ? 'error' : 'unavailable')
@@ -364,7 +379,8 @@ internal static partial class Program
                       }
                     }
                     const a = pixels[8], b = pixels[12]
-                    if (Math.abs(a - 96) > 4 || Math.abs(b - 128) > 4) ok = false
+                    const odd = tag & 1
+                    if (Math.abs(a - (odd ? 128 : 96)) > 4 || Math.abs(b - (odd ? 96 : 128)) > 4) ok = false
                     if (!ok || !armed && tag !== 0) {
                       if (armed) stop('error')
                       else report('calibrating', v.videoWidth, v.videoHeight, pixels[0], pixels[4], a, b)
@@ -376,7 +392,8 @@ internal static partial class Program
                     report('sample', tag, a, b)
                     if (tag === 12) stop()
                   } catch { stop(armed ? 'error' : 'unavailable') }
-                }, 40)
+                }
+                v.requestVideoFrameCallback(sample)
               } catch { stop('unavailable') }
             }, {once:true})
             </script>
