@@ -14,7 +14,7 @@ internal static partial class Program
 
     private sealed class CaptureMarks : Forms.Form
     {
-        public int Sequence { get; set; }
+        internal int Sequence;
         protected override bool ShowWithoutActivation => true;
 
         public CaptureMarks()
