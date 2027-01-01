@@ -114,7 +114,8 @@ internal static partial class Program
         var target = new Target(marks.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(marks.Handle, out _));
         string token = "DimmerProbe" + Guid.NewGuid().ToString("N");
         string page = Path.Combine(folder.FullName, "probe.html");
-        File.WriteAllText(page, CapturePage(token, surface, area, screen));
+        bool indicators = Environment.GetEnvironmentVariable("DIMMER_CAPTURE_INDICATOR") == "true";
+        File.WriteAllText(page, CapturePage(token, surface, area, screen, indicators ? 15 : 12));
         int x = screen.Left + 390, y = screen.Top + 40;
         int width = Math.Min(640, screen.Width - 410), height = Math.Min(420, screen.Height - 100);
         // Chromium's test-only picker switches are defined in
@@ -177,15 +178,13 @@ internal static partial class Program
 
             SetWindowPos(host, Topmost, x, y, width, height, NoActivate | Show);
             SetForegroundWindow(host);
+            Point Stripe(int i) => new(area.Left + (2 * i + 1) * area.Width / 16, area.Top + area.Height / 2);
             bool Uncovered()
             {
                 if (Forms.Screen.AllScreens.Length != 1 || !target.Alive || Frame(marks.Handle) != area ||
                     Frame(host).Left <= area.Right) return false;
                 for (int i = 0; i < 8; i++)
-                {
-                    var p = new Point(area.Left + (2 * i + 1) * area.Width / 16, area.Top + area.Height / 2);
-                    if (WindowFromPoint(p) != marks.Handle) return false;
-                }
+                    if (WindowFromPoint(Stripe(i)) != marks.Handle) return false;
                 return true;
             }
             // Activate only our freshly loaded local page's focused button. No
@@ -257,7 +256,7 @@ internal static partial class Program
             controller.Prepare();
             int sequence = 0;
             nint prior = 0;
-            foreach (int level in new[] { 100, 50, 125, 100 })
+            void MeasureLevel(int level, bool showIndicator)
             {
                 controller.Set(target, level);
                 Pump(200);
@@ -277,14 +276,50 @@ internal static partial class Program
                     Check(GetWindowDisplayAffinity(marks.Handle, out var mode) && mode == 0,
                         "the synthetic source remains capturable");
                 }
-                for (int i = 0; i < 3; i++)
+                if (showIndicator)
                 {
-                    VerifyLayer();
-                    Observe(level, ++sequence);
-                    VerifyLayer();
+                    var popup = new LevelPopup();
+                    try
+                    {
+                        popup.Display(target, level, Appearance.Dark);
+                        WaitForComposition();
+                        void VerifyPopup()
+                        {
+                            VerifyLayer();
+                            nint h = popup.Handle;
+                            if (!popup.IsVisible || IsIconic(h) || Cloaked(h) || !GetWindowRect(h, out var r) ||
+                                !GetWindowDisplayAffinity(h, out var mode) || mode != ExcludeFromCapture)
+                                throw new InvalidOperationException("Indicator hidden or missing capture protection");
+                            // Hit testing skips the click-through popup. Verify stacking separately.
+                            nint above = layer == 0 ? marks.Handle : layer;
+                            for (int i = 0; i < 256 && above != 0 && above != h; i++) above = GetWindow(above, Prev);
+                            // Both grays must be inside the painted center, away from rounded corners.
+                            int margin = Math.Max(4, r.Height / 4);
+                            if (above != h || !Uncovered() || Stripe(2).X < r.Left + margin ||
+                                Stripe(3).X >= r.Right - margin || Stripe(2).Y < r.Top + margin ||
+                                Stripe(2).Y >= r.Bottom - margin)
+                                throw new CaptureUnavailable("indicator did not cover both synthetic gray samples");
+                        }
+                        VerifyPopup();
+                        Observe(level, ++sequence);
+                        VerifyPopup();
+                        Console.WriteLine($"INDICATOR-CAPTURE {surface} level={level}% challenge={sequence} verified");
+                    }
+                    finally { popup.Close(); }
                 }
+                else
+                    for (int i = 0; i < 3; i++)
+                    {
+                        VerifyLayer();
+                        Observe(level, ++sequence);
+                        VerifyLayer();
+                    }
                 prior = layer;
             }
+            foreach (int level in new[] { 100, 50, 125, 100 }) MeasureLevel(level, false);
+            // The remaining four-bit tags require new frames after the popup is visible.
+            if (indicators)
+                foreach (int level in new[] { 50, 125, 100 }) MeasureLevel(level, true);
         }
         finally
         {
@@ -294,7 +329,7 @@ internal static partial class Program
         }
     }
 
-    private static string CapturePage(string token, string surface, Rect area, Rect screen)
+    private static string CapturePage(string token, string surface, Rect area, Rect screen, int lastChallenge)
     {
         Rect source = surface == "window" ? area : screen;
         string nonce = Guid.NewGuid().ToString("N");
@@ -395,7 +430,7 @@ internal static partial class Program
                     if (tag < lastTag || tag > lastTag + 1) return stop('error')
                     lastTag = tag
                     report('sample', tag, a, b)
-                    if (tag === 12) stop()
+                    if (tag === {{{lastChallenge}}}) stop()
                   } catch { stop(armed ? 'error' : 'unavailable') }
                 }
                 v.requestVideoFrameCallback(sample)
