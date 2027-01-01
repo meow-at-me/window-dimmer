@@ -1,7 +1,7 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
       [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover,
-      [switch] $Indicator, [switch] $FastFilter, [switch] $NativeClock)
+      [switch] $Indicator, [switch] $FastFilter, [switch] $NativeClock, [switch] $ShiftPaint)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -9,6 +9,7 @@ if ($Tuning) { $variants = 'control','sized','reverse','slow','automatic' }
 if ($Repaint) { $variants = 'control','pulse','deferred' }
 if ($Observe) { $variants = 'control','pulse','single','deferred' }
 if ($Stamp) { $variants = 'control','nexttick','pulse' }
+if ($ShiftPaint) { $variants = 'control','shiftpaint' }
 if ($Present) { $variants = 'control','invalidate','synchronous','queued' }
 if ($Reapply) { $variants = 'control','bounded' }
 if ($Keyed) { $variants = 'control','keyed' }
@@ -70,6 +71,22 @@ function New-RendererBuild([string] $variant) {
         $single = $pulse.Replace('Arm(++_generation, 0)', 'Arm(++_generation, 2)')
         if ($single -eq $pulse) { throw 'Pulse schedule has changed' }
         Set-Content "$base/src/Lightness.cs" $single
+    }
+    if ($variant -eq 'shiftpaint') {
+        # Move the existing request across the show call on unchanged geometry only.
+        # The first binding, resize, timer interval and capture checks stay intact.
+        $light = "$base/src/Lightness.cs"
+        $shade = "$base/src/Shade.cs"
+        $before = (Get-Content $light -Raw).ReplaceLineEndings()
+        $after = $before.Replace('            InvalidateRect(_control, 0, false);' + [Environment]::NewLine + '            _redraw.Start();',
+            '            if (moved || IsWindowVisible(_host)) InvalidateRect(_control, 0, false);' + [Environment]::NewLine + '            _redraw.Start();')
+        if ($after -eq $before) { throw 'No restore request found' }
+        $after = $after.Replace('    public void Stop()', '    internal void Present() => InvalidateRect(_control, 0, false);' + [Environment]::NewLine + '    public void Stop()')
+        Set-Content $light $after
+        $before = Get-Content $shade -Raw
+        $after = $before.Replace('_last = frame;', 'if (!visible && _last == frame) _lightness?.Present(); _last = frame;')
+        if ($after -eq $before) { throw 'Missing show path' }
+        Set-Content $shade $after
     }
     if ($variant -in 'invalidate','synchronous','queued') {
         # Keep the previous source binding. Compare exactly one extra request
@@ -234,6 +251,8 @@ foreach ($pass in 1,2) {
         $tests = if ($Indicator) { '--indicator-trial' }
                  elseif ($NativeClock -and $env:DIMMER_PHASE -eq 'cost') { '--redraw-cost' }
                  elseif ($NativeClock) { '--redraw','--restore','--probe --stamp --strict','--capture --text' }
+                 elseif ($ShiftPaint -and $env:DIMMER_PHASE -eq 'source') { '--probe --stamp --strict --await-paint','--probe --stamp --strict' }
+                 elseif ($ShiftPaint) { '--restore','--probe --stamp --strict','--capture --text' }
                  elseif ($QuickCover) {
                     $option = if ($name -eq 'known') { ' --filter' }
                               elseif ($name -eq 'late') { ' --filter-late' } else { '' }

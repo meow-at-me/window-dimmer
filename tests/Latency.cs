@@ -108,7 +108,11 @@ internal static partial class Program
             if (args.Contains("--observe")) { ObserveRestore(controller, target); return; }
             if (args.Contains("--restore")) { RestoreTrials(controller, target, args.Contains("--full") ? 500 : 50); return; }
             if (args.Contains("--redraw")) { ProbeRedraw(target, p); return; }
-            if (args.Contains("--probe") && args.Contains("--stamp")) { ProbeStamp(target, p, args.Contains("--strict")); return; }
+            if (args.Contains("--probe") && args.Contains("--stamp"))
+            {
+                ProbeStamp(target, p, args.Contains("--strict"), args.Contains("--await-paint"));
+                return;
+            }
             if (args.Contains("--probe")) { ProbeRestore(target, p, args.Contains("--strict")); return; }
             if (args.Contains("--stress")) { Stress(controller, target, p); return; }
             var watch = new Stopwatch();

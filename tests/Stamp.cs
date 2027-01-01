@@ -147,7 +147,7 @@ internal static partial class Program
         return trial;
     }
 
-    private static void ProbeStamp(Target target, Point point, bool strict)
+    private static void ProbeStamp(Target target, Point point, bool strict, bool awaitPaint)
     {
         using var controller = new Brightness(_ => true);
         controller.Prepare();
@@ -178,6 +178,8 @@ internal static partial class Program
                 Console.WriteLine($"STAMP calibrated {level}% both polarities, five grays");
                 int old = 128, sign = 1;
                 List<StampTrial> trials = [];
+                int acknowledged = 0;
+                double waited = 0;
                 foreach (int next in colors)
                 {
                     // Do not attribute a stale copy to an unverified prior state.
@@ -189,11 +191,25 @@ internal static partial class Program
                     if (ReadStamp(dst, point, sign) != null)
                         throw new InvalidOperationException("STAMP INCONCLUSIVE marked stripe visible while minimized");
                     sign = -sign;
-                    SendMessage(hwnd, 0x8005, next, sign);
+                    var revision = SendMessage(hwnd, 0x8005, next, sign);
+                    if (awaitPaint)
+                    {
+                        // Only the synthetic target can acknowledge its own paint. Minimized
+                        // windows may not paint. Count missed acknowledgments and keep the trial.
+                        var wait = Stopwatch.StartNew();
+                        while (revision > 0 && wait.ElapsedMilliseconds < 45)
+                        {
+                            if (SendMessage(hwnd, 0x8006, 0, 0) == revision) { acknowledged++; break; }
+                            System.Threading.Thread.Sleep(1);
+                        }
+                        waited += wait.Elapsed.TotalMilliseconds;
+                    }
                     trials.Add(ObserveStamp(hwnd, () => ReadStamp(dst, point, sign), models));
                     old = next;
                     Pump(16);
                 }
+                if (awaitPaint)
+                    Console.WriteLine($"SOURCE-PAINT {level}% acknowledged={acknowledged}/{trials.Count} total-wait-ms={waited:F2}");
                 int wrong = trials.Count(t => t.Wrong);
                 int reverted = trials.Count(t => t.Reverted), lost = trials.Count(t => t.Lost);
                 int unsettled = trials.Count(t => !t.Settled);
