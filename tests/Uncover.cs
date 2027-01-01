@@ -11,6 +11,10 @@ namespace WindowDimmer.Tests;
 internal static partial class Program
 {
     private const string CoverClass = "WindowDimmer.OpaqueFixture";
+    private static int CoverGray => Environment.GetEnvironmentVariable("DIMMER_COVER") == "gray" ? 64 : 0;
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern nint CreateSolidBrush(uint color);
 
     private static void RequireHostedUncover()
     {
@@ -19,14 +23,20 @@ internal static partial class Program
             throw new InvalidOperationException("Uncover requires a disposable hosted Windows runner");
     }
 
-    // Third process. A solid black, borderless popup has no white marker.
+    // Third process. Neither solid color has a white marker.
     private static void CoverWindow()
     {
         RequireHostedUncover();
         WindowProc proc = DefWindowProc;
-        var wc = new WindowClass { Name = CoverClass, Procedure = proc,
-            Instance = GetModuleHandle(null), Background = GetStockObject(4) };
-        if (RegisterClass(ref wc) == 0) throw new InvalidOperationException("Cover class failed");
+        int gray = CoverGray;
+        var wc = new WindowClass { Name = CoverClass, Procedure = proc, Instance = GetModuleHandle(null),
+            Background = gray == 0 ? GetStockObject(4) : CreateSolidBrush((uint)gray * 0x010101u) };
+        // The registered class owns its background brush for this process's lifetime.
+        if (wc.Background == 0 || RegisterClass(ref wc) == 0)
+        {
+            if (gray != 0 && wc.Background != 0) DeleteObject(wc.Background);
+            throw new InvalidOperationException("Cover class failed");
+        }
         var h = CreateWindowEx(ExTopmost | ExToolWindow | ExNoActivate, CoverClass, "", 0x80000000,
             0, 0, 1, 1, 0, 0, wc.Instance, 0);
         if (h == 0) throw new InvalidOperationException("Cover creation failed");
@@ -84,6 +94,14 @@ internal static partial class Program
     private static void UncoverTrials(Target target, Point point, Rect frame, Target cover, nint dst)
     {
         nint hwnd = target.Hwnd, front = cover.Hwnd;
+        int coverGray = CoverGray;
+        int Channel(int x)
+        {
+            uint c = GetPixel(dst, x, 0);
+            if (c == uint.MaxValue) throw new InvalidOperationException("Uncover pixel unavailable");
+            int red = (int)(c & 255);
+            return c == (uint)red * 0x010101u ? red : -100;
+        }
         bool failed = false, incomplete = false;
         foreach (bool excluded in new[] { false, true })
         {
@@ -135,7 +153,8 @@ internal static partial class Program
                         if (!ok) throw new InvalidOperationException("Could not uncover test window");
                     }
                     List<StampTrial> trials = [];
-                    int count = excluded ? 2 : 10, blackCopy = 0;
+                    int count = excluded ? 2 : 10, blackCopy = 0, doubleCopy = 0, plainCopy = 0;
+                    int measured = -1;
                     for (int i = 0; i < count; i++)
                     {
                         Verify(false);
@@ -150,20 +169,51 @@ internal static partial class Program
                         SendMessage(hwnd, 0x8005, next, sign);
                         Pump(100 + i * 7 % 33);
                         Verify(true);
-                        if (ReadStamp(dst, point, sign) != null || GetPixel(dst, 17, 0) != 0)
+                        if (ReadStamp(dst, point, sign) != null)
                             throw new InvalidOperationException("Opaque cover did not hide the stripe");
+                        measured = Channel(0);
+                        if (measured != coverGray || Channel(9) != measured || Channel(17) != measured ||
+                            Channel(24) != measured || Channel(30) != measured)
+                            throw new InvalidOperationException($"Cover gray mismatch, expected {coverGray}, read {measured}");
                         Stamp? first = null;
+                        int firstBlack = 0;
                         Stamp? Read()
                         {
                             var sample = ReadStamp(dst, point, sign);
-                            first ??= sample;
+                            // Reuse that BitBlt. A gray 64 copy at alpha 64 lifts the
+                            // fixed black mark to 16 or 32 and preserves a 191 gap.
+                            if (sample == null && level == 125 && measured != 0)
+                            {
+                                int black = Channel(9);
+                                if (Math.Abs(black - 16) <= 4 || Math.Abs(black - 32) <= 4)
+                                {
+                                    int white = Channel(17);
+                                    if (Math.Abs(white - black - 191) <= 8)
+                                        sample = new Stamp(Channel(0), white, Channel(sign > 0 ? 24 : 30),
+                                            Channel(sign > 0 ? 30 : 24));
+                                }
+                            }
+                            if (first == null && sample != null)
+                            {
+                                first = sample;
+                                firstBlack = Channel(9);
+                            }
                             return sample;
                         }
                         trials.Add(ObserveStamp(hwnd, Read, StampModels(expected, old, next), Reveal));
-                        // A subset of Unknown can match the new stamp blended
-                        // with a solid black cover at overlay alpha 64.
-                        if (expected == 125 && first is { } s &&
-                            s.Near(new Stamp((191 * next + 127) / 255, 191, 0, 191))) blackCopy++;
+                        // Report disjoint subsets without changing the shared classification.
+                        if (level == 125 && trials[^1].First == StampKind.Unknown && first is { } s)
+                        {
+                            bool BlendedWith(int solid)
+                            {
+                                int Mix(int x) => (191 * x + 64 * solid + 127) / 255;
+                                return Math.Abs(firstBlack - Mix(0)) <= 4 &&
+                                    s.Near(new Stamp(Mix(next), Mix(255), Mix(0), Mix(255)));
+                            }
+                            if (BlendedWith(0)) blackCopy++;
+                            else if (BlendedWith(2 * measured)) doubleCopy++;
+                            else if (BlendedWith(measured)) plainCopy++;
+                        }
                         old = next;
                         Verify(false);
                         if (!trials[^1].Settled) break;
@@ -174,7 +224,8 @@ internal static partial class Program
                     string kinds = string.Join(" ", trials.GroupBy(t => t.First).Select(g => $"{g.Key}={g.Count()}"));
                     Console.WriteLine($"UNCOVER {label} n={trials.Count}/{count} wrong-first={wrong} " +
                         $"wrong-after-flush={trials.Count(t => t.WrongAfterFlush)} reverted={relapse} lost-marker={lost} " +
-                        $"unsettled={unsettled} foreground-sampled={focus != 0} unknown-black-copy={blackCopy} {kinds}");
+                        $"unsettled={unsettled} foreground-sampled={focus != 0} cover-gray={measured} " +
+                        $"unknown-black-copy={blackCopy} unknown-double-cover={doubleCopy} unknown-plain-cover={plainCopy} {kinds}");
                     void Timing(string name, IEnumerable<double> values)
                     {
                         var times = values.ToList();

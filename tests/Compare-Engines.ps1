@@ -1,5 +1,5 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
-param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply)
+param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply, [switch] $Keyed)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -8,6 +8,7 @@ if ($Repaint) { $variants = 'control','pulse','deferred' }
 if ($Observe) { $variants = 'control','pulse','single','deferred' }
 if ($Stamp) { $variants = 'control','nexttick','pulse' }
 if ($Reapply) { $variants = 'control','bounded' }
+if ($Keyed) { $variants = 'control','keyed' }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
@@ -25,6 +26,15 @@ function New-RendererBuild([string] $variant) {
     }
     if ($variant -in 'mag','dwm','pulse') {
         Copy-Item "experiments/graphics/$variant/Lightness.cs" "$base/src/" -Force
+    }
+    if ($variant -eq 'keyed') {
+        # If the magnifier returned black for an occluded source, leave
+        # the actual window visible at that pixel. Never key the dimming brush.
+        $file = "$base/src/Shade.cs"
+        $old = Get-Content $file -Raw
+        $new = $old.Replace('Alpha(level), 2)', 'Alpha(level), level > 100 ? 3u : 2u)')
+        if ($old -eq $new) { throw 'Layer opacity call changed' }
+        Set-Content $file $new
     }
     if ($variant -eq 'deferred') {
         Copy-Item 'experiments/graphics/pulse/Lightness.cs' "$base/src/" -Force
@@ -105,7 +115,8 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($Reapply) {
+        $tests = if ($Keyed) { '--uncover --strict','--capture --text','--probe --stamp --strict' }
+                 elseif ($Reapply) {
                     $option = if ($name -eq 'bounded') { ' --bounded' } else { '' }
                     "--reapply$option","--reapply --colors$option",'--latency','--capture --text','--probe --stamp --strict'
                  }

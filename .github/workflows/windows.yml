@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -115,6 +115,7 @@ jobs:
           ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]'
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
+           || (inputs.suite == 'uncover' || inputs.suite == 'keyed') && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
@@ -261,7 +262,14 @@ jobs:
         if: inputs.suite == 'uncover'
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_COVER: ${{ matrix.mode }}
         run: dotnet run --project tests -c Release --no-build -- --uncover --strict
+      - name: Compare ordinary boost with transparent black in a temporary build
+        if: inputs.suite == 'keyed'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_COVER: ${{ matrix.mode }}
+        run: .\tests\Compare-Engines.ps1 -Keyed
       - name: Compare reapplying to the same window and handing off to a different one
         if: inputs.suite == 'reapply'
         env:
