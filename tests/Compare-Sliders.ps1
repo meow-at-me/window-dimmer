@@ -29,10 +29,11 @@ foreach ($variant in 'control','ack') {
     if ($LASTEXITCODE) { throw 'Unexpected slider source' }
     npm.cmd --prefix ui run build
     if ($LASTEXITCODE) { throw 'UI build failed' }
+    $trial = @()
     if ($Stage -eq 'delay') {
         python tests/test_panel.py
         if ($LASTEXITCODE) { throw 'Original panel regression' }
-        python tests/test_panel_delay.py
+        python tests/test_panel_delay.py | Tee-Object -Variable trial
     } else {
         if ($Stage -eq 'drag') {
             .\build.ps1 -UseBuiltPanel -SkipInstaller
@@ -40,10 +41,34 @@ foreach ($variant in 'control','ack') {
         }
         dotnet build tests -c Release
         if ($LASTEXITCODE) { throw 'Test harness build failed' }
-        dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll "--panel-$Stage"
+        dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll "--panel-$Stage" | Tee-Object -Variable trial
     }
     $result = $LASTEXITCODE
     Write-Host "SLIDER $Stage $variant exit=$result"
-    if ($result -eq 77) { throw 'Unverified environment' }
-    if ($variant -eq 'ack' -and $result) { throw "Candidate failed $Stage" }
+    if ($result -eq 77) { Write-Host 'Unverified environment'; exit $result }
+    # Tee stdout only. Keep native stderr visible and reject partial runs even
+    # when the last completed case already demonstrated a control regression.
+    $lines = @($trial)
+    switch ($Stage) {
+        'keys' {
+            $rows = @($lines -match '^KEYS from=.* correct=(True|False)$')
+            $failures = @($rows -match ' correct=False$').Count
+            $complete = $rows.Count -eq 7
+        }
+        'drag' {
+            $rows = @($lines -match '^PANEL \w+ \d+->\d+ .* stable-samples=([89]|[1-9]\d+) reverted=(True|False) focused=(True|False)$')
+            $failures = @($rows -match ' reverted=True ').Count
+            $complete = $rows.Count -eq 11
+        }
+        'delay' {
+            $rows = @($lines -match '^DELAY [\w-]+ (PASS|FAIL) commands=\[\{')
+            $failures = @($rows -match '^DELAY [\w-]+ FAIL ').Count
+            $complete = $rows.Count -eq 7 -and ($lines -match "^DELAY passed=$(7 - $failures)/7 failed=")
+        }
+    }
+    Write-Host "SLIDER $Stage $variant cases=$($rows.Count) failures=$failures complete=$complete"
+    if ($complete -and !$result -and !$failures) { continue }
+    if ($complete -and $variant -eq 'control' -and $result -eq 1 -and $failures) { continue }
+    if ($result) { exit $result }
+    throw "Incomplete or inconsistent slider results for $Stage $variant"
 }

@@ -16,6 +16,29 @@ internal static partial class Program
     [System.Runtime.InteropServices.DllImport("gdi32.dll")]
     private static extern nint CreateSolidBrush(uint color);
 
+    [System.Runtime.InteropServices.DllImport("Magnification.dll")]
+    private static extern bool MagSetWindowFilterList(nint control, uint mode, int count, nint[] windows);
+    [System.Runtime.InteropServices.DllImport("Magnification.dll")]
+    private static extern int MagGetWindowFilterList(nint control, out uint mode, int count,
+        [System.Runtime.InteropServices.Out] nint[] windows);
+
+    // The test knows the exact disposable foreground window. Exclude it only
+    // from this test magnifier. Do not alter either source or capture protection.
+    private static void FilterCover(nint layer, Target cover, bool enable)
+    {
+        if (layer == 0 || !cover.Alive || ClassOf(cover.Hwnd) != CoverClass)
+            throw new InvalidOperationException("Filter target unavailable");
+        nint control = ChildOfLayer(layer, 0, "Magnifier", null);
+        nint[] windows = enable ? [cover.Hwnd] : [];
+        const uint exclude = 0;
+        if (control == 0 || !MagSetWindowFilterList(control, exclude, windows.Length, windows))
+            throw new InvalidOperationException("Cannot configure the test magnifier exclusion list");
+        nint[] list = new nint[8];
+        int n = MagGetWindowFilterList(control, out uint mode, list.Length, list);
+        if (n < 0 || n > list.Length || mode != exclude || list.Take(n).Contains(cover.Hwnd) != enable)
+            throw new InvalidOperationException($"Magnifier filter readback disagreed, n={n} mode={mode} enable={enable}");
+    }
+
     private static void RequireHostedUncover()
     {
         if (Environment.GetEnvironmentVariable("DIMMER_RUNNER") != "github-hosted" ||
@@ -94,6 +117,9 @@ internal static partial class Program
     private static void UncoverTrials(Target target, Point point, Rect frame, Target cover, nint dst)
     {
         nint hwnd = target.Hwnd, front = cover.Hwnd;
+        string[] args = Environment.GetCommandLineArgs();
+        bool early = args.Contains("--filter"), late = args.Contains("--filter-late");
+        Console.WriteLine($"FILTER early={early} late={late} cover={CoverGray}");
         int coverGray = CoverGray;
         int Channel(int x)
         {
@@ -115,6 +141,7 @@ internal static partial class Program
                 Pump(300);
                 int expected = excluded ? 100 : level;
                 nint layer = controller.Overlay(target), focus = GetForegroundWindow();
+                if (level == 125 && early) FilterCover(layer, cover, true);
                 void Verify(bool covered)
                 {
                     if (!target.Alive || !cover.Alive || IsIconic(hwnd) || Frame(hwnd) != frame ||
@@ -164,6 +191,7 @@ internal static partial class Program
                             throw new InvalidOperationException("Could not position test cover");
                         Pump(90);
                         Verify(true);
+                        if (level == 125 && late) FilterCover(layer, cover, true);
                         int next = old == 128 ? 96 : 128;
                         sign = -sign;
                         SendMessage(hwnd, 0x8005, next, sign);
@@ -216,6 +244,7 @@ internal static partial class Program
                         }
                         old = next;
                         Verify(false);
+                        if (level == 125 && late) FilterCover(layer, cover, false);
                         if (!trials[^1].Settled) break;
                     }
                     string label = $"{action} level={level}% excluded={excluded}";

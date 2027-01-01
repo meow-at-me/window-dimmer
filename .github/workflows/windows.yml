@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -116,7 +116,7 @@ jobs:
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
-           || (inputs.suite == 'uncover' || inputs.suite == 'keyed') && '["black","gray"]'
+           || (inputs.suite == 'uncover' || inputs.suite == 'keyed' || inputs.suite == 'filter') && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
@@ -271,6 +271,21 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_COVER: ${{ matrix.mode }}
         run: .\tests\Compare-Engines.ps1 -Keyed
+      - name: Exclude only the synthetic foreground window from magnification
+        if: inputs.suite == 'filter'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_COVER: ${{ matrix.mode }}
+        run: |
+          $app = 'tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll'
+          dotnet $app --uncover
+          if ($LASTEXITCODE) { throw 'Incomplete reference trial' }
+          $failed = @()
+          foreach ($mode in '--filter','--filter-late') {
+            dotnet $app --uncover --strict $mode
+            if ($LASTEXITCODE) { $failed += $mode }
+          }
+          if ($failed.Count) { throw "Failed magnifier exclusions $failed" }
       - name: Compare reapplying to the same window and handing off to a different one
         if: inputs.suite == 'reapply'
         env:
