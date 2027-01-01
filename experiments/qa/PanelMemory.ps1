@@ -2,7 +2,8 @@
 using namespace System.Windows.Automation
 using namespace System.Windows.Forms
 using namespace System.Diagnostics
-param([ValidateSet('previous','release')][string[]]$Builds = @('previous','release'), [switch]$DuringLoad)
+param([ValidateSet('previous','release')][string[]]$Builds = @('previous','release'),
+    [switch]$DuringLoad, [switch]$RestoreDuringLoad)
 
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
@@ -32,6 +33,11 @@ public static class PanelMemoryProbe {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
     [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint color, out byte alpha, out uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int command);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
 
     static bool Owned(IntPtr h, int pid) => GetWindowThreadProcessId(h, out int owner) != 0 && owner == pid;
     public static IntPtr Panel(int pid) {
@@ -52,6 +58,29 @@ public static class PanelMemoryProbe {
         if (!Owned(listener, pid) ||
             !PostMessage(listener, 0x0312, (IntPtr)(0x4d00 + index), (IntPtr)(((0x21 + index) << 16) | 3)))
             throw new InvalidOperationException("The app hotkey listener is unavailable.");
+    }
+    public static IntPtr RestoreLayer(int pid, IntPtr fixture) {
+        if (!Adjusted(pid, fixture, 125)) throw new InvalidOperationException("Missing 125% layer");
+        return GetWindow(fixture, 3);
+    }
+    public static void ShowFixture(IntPtr fixture, bool restore) {
+        if (!Owned(fixture, Environment.ProcessId) || IsIconic(fixture) != restore)
+            throw new InvalidOperationException("Unexpected restore fixture");
+        ShowWindow(fixture, restore ? 4 : 7); // Never activate or change the focus target.
+    }
+    public static bool Reached(int pid, IntPtr h, IntPtr layer, bool restore) {
+        if (!Owned(h, Environment.ProcessId) || !Owned(layer, pid) ||
+            !GetWindowDisplayAffinity(layer, out var affinity) || affinity != 0x11)
+            throw new InvalidOperationException("Lost layer or capture exclusion");
+        if (!restore) return IsIconic(h) && !IsWindowVisible(layer);
+        return !IsIconic(h) && GetWindow(h, 3) == layer && Adjusted(pid, h, 125);
+    }
+    public static void FlushAndCheck(IntPtr h) {
+        Marshal.ThrowExceptionForHR(DwmFlush());
+        Marshal.ThrowExceptionForHR(DwmGetWindowAttribute(h, 9, out Rect r, 16));
+        long middle = (uint)((r.Left + r.Right) / 2) | ((long)((r.Top + r.Bottom) / 2) << 32);
+        if (GetAncestor(WindowFromPoint(middle), 2) != h)
+            throw new InvalidOperationException("Another window covered the restored target");
     }
     public static bool Adjusted(int pid, IntPtr fixture, int level) {
         IntPtr shade = GetWindow(fixture, 3); // GW_HWNDPREV
@@ -134,11 +163,67 @@ function Measure-LoadingInput([Stopwatch]$clock) {
     while ($clock.ElapsedMilliseconds -lt 12000) { Wait-Fixture 20 }
 }
 
+function Measure-LoadingRestores([Stopwatch]$clock, [IntPtr]$layer) {
+    $focus = $forms[0].Handle
+    $fixture = $forms[1].Handle
+    $hide = @()
+    $align = @()
+    $flush = @()
+    for ($i = 0; $i -lt 40; $i++) {
+        $due = 80 + 250 * $i
+        # The first minimize occurs before the panel starts, so a blocked
+        # dispatcher cannot hide a slow first restore in the minimize time.
+        foreach ($restore in $false, $true) {
+            if (!$restore -and !$i) { continue }
+            $at = if ($restore) { $due } else { $due - 85 }
+            while ($clock.ElapsedMilliseconds -lt $at) { Wait-Fixture 10 }
+            [PanelMemoryProbe]::RequireForeground($focus)
+            $start = $clock.ElapsedMilliseconds
+            $watch = [Stopwatch]::StartNew()
+            [PanelMemoryProbe]::ShowFixture($fixture, $restore)
+            do {
+                [Application]::DoEvents()
+                [PanelMemoryProbe]::RequireForeground($focus)
+                if ([PanelMemoryProbe]::Reached($app.Id, $fixture, $layer, $restore)) { break }
+                if ($watch.ElapsedMilliseconds -gt 5000) { throw "Layer timeout, restore=$restore" }
+                [Threading.Thread]::Sleep(1)
+            } while ($true)
+            if (!$restore) { $hide += $watch.ElapsedMilliseconds; continue }
+            $align += $watch.ElapsedMilliseconds
+            [PanelMemoryProbe]::FlushAndCheck($fixture)
+            $flush += $watch.ElapsedMilliseconds
+            [PanelMemoryProbe]::RequireForeground($focus)
+            if (![PanelMemoryProbe]::Reached($app.Id, $fixture, $layer, $true)) { throw 'Layer changed during composition' }
+            Write-Host "RESTORE-STEP start_ms=$start align_ms=$($align[-1]) dwm_ms=$($flush[-1])"
+        }
+    }
+    foreach ($name in 'hide','align','flush') {
+        $samples = Get-Variable -Name $name -ValueOnly
+        $sorted = @($samples | Sort-Object)
+        $n = $sorted.Count
+        $p95 = [int][Math]::Ceiling($n * 0.95) - 1
+        Write-Host "RESTORE-LOAD $name n=$n first=$($samples[0]) p50=$($sorted[19]) p95=$($sorted[$p95]) max=$($sorted[-1])"
+    }
+    while ($clock.ElapsedMilliseconds -lt 12000) { Wait-Fixture 20 }
+}
+
 function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
+    $restoreTrial = $RestoreDuringLoad -and $phase -eq 'first'
+    if ($restoreTrial) {
+        $forms[0].Activate()
+        Wait-Fixture 150
+        [PanelMemoryProbe]::RequireForeground($forms[0].Handle)
+        $layer = [PanelMemoryProbe]::RestoreLayer($app.Id, $forms[1].Handle)
+        [PanelMemoryProbe]::ShowFixture($forms[1].Handle, $false)
+        $null = Wait-Probe 'pre-minimized layer' {
+            [PanelMemoryProbe]::Reached($app.Id, $forms[1].Handle, $layer, $false)
+        }
+    }
     $clock = [Stopwatch]::StartNew()
     if (!$signal.Set()) { throw 'Activation failed' }
-    $late = $DuringLoad -and $phase -eq 'first'
-    if ($late) { Measure-LoadingInput $clock }
+    $late = ($DuringLoad -or $RestoreDuringLoad) -and $phase -eq 'first'
+    if ($restoreTrial) { Measure-LoadingRestores $clock $layer }
+    elseif ($late) { Measure-LoadingInput $clock }
     $panel = Wait-Probe 'both visible and enabled WebView2 sliders at 50% and 125%' {
         $h = [PanelMemoryProbe]::Panel($app.Id)
         if ($h -eq [IntPtr]::Zero) { return }
@@ -183,7 +268,8 @@ try {
         $form.Tag = $level
         $form.Text = "Panel memory $level%"
         $form.StartPosition = 'Manual'
-        $form.SetBounds(20, 20 + ($forms.Count - 1) * 210, 280, 190)
+        $left = if ($RestoreDuringLoad) { [Screen]::PrimaryScreen.WorkingArea.Right - 310 } else { 20 }
+        $form.SetBounds($left, 20 + ($forms.Count - 1) * 210, 280, 190)
         $label = [Label]::new()
         $label.Dock = 'Fill'
         $label.TextAlign = 'MiddleCenter'
