@@ -197,9 +197,17 @@ internal static partial class Program
             {
                 marks.Sequence = sequence;
                 marks.Refresh();
+                string phase = "";
                 bool received = Wait(() =>
                 {
                     string[] status = Read(host);
+                    if (status.Length != 0 && status[0] != phase)
+                    {
+                        phase = status[0];
+                        Console.WriteLine($"STREAM {surface} phase={phase}");
+                        if (phase == "calibrating" && status.Length >= 7)
+                            Console.WriteLine($"STREAM {surface} dimensions={status[1]}x{status[2]} guard={status[3]}/{status[4]} reference={status[5]}/{status[6]}");
+                    }
                     if (status is ["unavailable", ..])
                         throw new CaptureUnavailable("picker, secure context or requested display surface unavailable");
                     if (status is ["error", ..]) throw new InvalidOperationException("Captured marker changed or stream stopped");
@@ -214,7 +222,7 @@ internal static partial class Program
                     Console.WriteLine($"CAPTURE {surface} level={level}% challenge={sequence} gray96={a} gray128={b}");
                     return true;
                 }, sequence == 0 ? 12000 : 2500);
-                if (!received && sequence == 0) throw new CaptureUnavailable("no verified initial marker");
+                if (!received && sequence == 0) throw new CaptureUnavailable($"no verified initial marker, phase={phase}");
                 if (!received) throw new TimeoutException($"Stale {surface} capture at {level}% challenge {sequence}");
             }
             Observe(100, 0);
@@ -289,13 +297,16 @@ internal static partial class Program
                   monitorTypeSurfaces: surface === 'window' ? 'exclude' : 'include', surfaceSwitching: 'exclude'
                 })
                 const [track] = stream.getVideoTracks()
+                report('track')
                 if (!track || track.getSettings().displaySurface !== surface || stream.getAudioTracks().length)
                   return stop('unavailable')
                 track.onended = () => stop(armed ? 'error' : 'unavailable')
                 const v = document.createElement('video')
                 v.muted = true
                 v.srcObject = stream
+                report('connecting')
                 await v.play()
+                report('playing')
                 // Read only eight individual points in the synthetic stripes.
                 // Never insert video into the document, retain frames or transmit media.
                 const c = document.createElement('canvas')
@@ -328,6 +339,7 @@ internal static partial class Program
                     if (Math.abs(a - 96) > 4 || Math.abs(b - 128) > 4) ok = false
                     if (!ok || !armed && tag !== 0) {
                       if (armed) stop('error')
+                      else report('calibrating', v.videoWidth, v.videoHeight, pixels[0], pixels[4], a, b)
                       return
                     }
                     armed = true
