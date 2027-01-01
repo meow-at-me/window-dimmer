@@ -1,13 +1,19 @@
 # Dot-source after Compare-Engines has copied the original sources.
 function Set-RedrawTimer {
     param([Parameter(Mandatory)][string]$Base)
+    Set-ClockTrial -Base $Base
+}
+
+function Set-ClockTrial {
+    param([Parameter(Mandatory)][string]$Base, [string]$SharedClock)
     $ErrorActionPreference = 'Stop'
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
         $env:RUNNER_OS -ne 'Windows' -or !$env:GITHUB_WORKSPACE) { throw 'Hosted Windows only' }
     $workspace = (Get-Item -LiteralPath $env:GITHUB_WORKSPACE).FullName
     $root = (Get-Item -LiteralPath $Base).FullName
-    if ($root -ne [IO.Path]::GetFullPath((Join-Path $workspace 'artifacts/variants/nativeclock'))) {
-        throw 'Expected the isolated nativeclock variant'
+    $variant = if ($SharedClock) { 'sharedclock' } else { 'nativeclock' }
+    if ($root -ne [IO.Path]::GetFullPath((Join-Path $workspace "artifacts/variants/$variant"))) {
+        throw "Expected the isolated $variant variant"
     }
     $src = Get-Item -LiteralPath (Join-Path $root 'src')
     for ($dir = $src; $dir; $dir = $dir.Parent) {
@@ -33,19 +39,40 @@ function Set-RedrawTimer {
     private readonly DispatcherTimer _redraw = new(DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(33) };
 '@
-    $timer = @'
-    [DllImport("user32.dll")] private static extern nuint SetTimer(nint window, nuint id, uint ms, nint callback);
-    [DllImport("user32.dll")] private static extern bool KillTimer(nint window, nuint id);
+    $common = @'
     [ThreadStatic] private static System.Collections.Generic.Dictionary<nint, Lightness>? _running;
-    private static long _sequence = 0x57440000;
     private readonly Target _owner;
-    private nuint _timer;
     private bool _failed;
 
     // The shade's sole child is the magnifier created by this instance.
     private bool CurrentChild => _control != 0 && _owner.Alive && GetWindow(_host, 5) == _control &&
         GetAncestor(_control, 1) == _host &&
         GetWindowThreadProcessId(_control, out uint pid) == _owner.ThreadId && pid == _owner.Pid;
+
+    private void Redraw()
+    {
+        if (_disposed || !IsWindowVisible(_host)) Stop();
+        else if (!CurrentChild || !IsWindowVisible(_control) || !InvalidateRect(_control, 0, false))
+        {
+            // Hide stale pixels now. Align reports failure on the next repair.
+            _failed = true;
+            Stop();
+            if (_owner.Alive) ShowWindow(_host, 0);
+        }
+    }
+
+    internal static nint Destroying(nint host, nint w, nint l)
+    {
+        if (_running != null && _running.TryGetValue(host, out var layer)) layer.Stop();
+        return DefWindowProc(host, 0x0082, w, l);
+    }
+'@
+    $timer = @'
+    [DllImport("user32.dll")] private static extern nuint SetTimer(nint window, nuint id, uint ms, nint callback);
+    [DllImport("user32.dll")] private static extern bool KillTimer(nint window, nuint id);
+    private static long _sequence = 0x57440000;
+    private nuint _timer;
+    private bool Running => _timer != 0;
 
     private bool Start()
     {
@@ -76,22 +103,12 @@ function Set-RedrawTimer {
     {
         if (id == 0 || _running == null || !_running.TryGetValue(host, out var layer) || layer._timer != id)
             return false;
-        if (layer._disposed || !IsWindowVisible(host)) layer.Stop();
-        else if (!layer.CurrentChild || !IsWindowVisible(layer._control) || !InvalidateRect(layer._control, 0, false))
-        {
-            layer._failed = true;
-            layer.Stop();
-        }
+        layer.Redraw();
         return true;
     }
-
-    internal static nint Destroying(nint host, nint w, nint l)
-    {
-        if (_running != null && _running.TryGetValue(host, out var layer)) layer.Stop();
-        return DefWindowProc(host, 0x0082, w, l);
-    }
 '@
-    $code = Edit-TimerAnchor $code $fields $timer
+    if ($SharedClock) { $timer = $SharedClock }
+    $code = Edit-TimerAnchor $code $fields ($common + "`n`n" + $timer)
     $hostInit = @'
         _host = host;
         _owner = new Target(host, (uint)Environment.ProcessId, GetWindowThreadProcessId(host, out _));
@@ -117,7 +134,7 @@ function Set-RedrawTimer {
         }
 '@
     $after = @'
-        if ((moved || _timer == 0) && (!CurrentChild || !InvalidateRect(_control, 0, false) || !Start()))
+        if ((moved || !Running) && (!CurrentChild || !InvalidateRect(_control, 0, false) || !Start()))
             return false;
 '@
     $code = Edit-TimerAnchor $code $before $after
@@ -125,10 +142,12 @@ function Set-RedrawTimer {
         _frame = default;'
     $code = Edit-TimerAnchor $code 'if (_control != 0 && GetAncestor(_control, 1) == _host)' 'if (CurrentChild)'
     $messages = @'
-        0x0113 when l == 0 && Lightness.Tick(hwnd, (nuint)w) => 0, // WM_TIMER
         0x0082 => Lightness.Destroying(hwnd, w, l), // WM_NCDESTROY
         0x0084 => -1, // WM_NCHITTEST, HTTRANSPARENT
 '@
+    if (!$SharedClock) {
+        $messages = "        0x0113 when l == 0 && Lightness.Tick(hwnd, (nuint)w) => 0, // WM_TIMER`n" + $messages
+    }
     $proc = Edit-TimerAnchor $proc '        0x0084 => -1, // WM_NCHITTEST, HTTRANSPARENT' $messages
     if ($code.Contains('_redraw')) { throw 'Mixed timer implementations' }
     Set-Content -LiteralPath $light.FullName -Value $code -Encoding utf8 -NoNewline

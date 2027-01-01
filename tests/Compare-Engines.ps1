@@ -1,7 +1,8 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
       [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover,
-      [switch] $Indicator, [switch] $FastFilter, [switch] $NativeClock, [switch] $ShiftPaint)
+      [switch] $Indicator, [switch] $FastFilter, [switch] $NativeClock, [switch] $ShiftPaint,
+      [switch] $MultiClock)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -28,9 +29,13 @@ if ($Indicator) {
     $variants = 'control','deadline','draw','combined'
     $reference = @{}
 }
-if ($NativeClock) {
+if ($NativeClock -or $MultiClock) {
     . ./experiments/performance/redraw/Timer.ps1
     $variants = 'control','nativeclock'
+    if ($MultiClock) {
+        . ./experiments/performance/redraw/Shared.ps1
+        $variants += 'sharedclock'
+    }
     if ($env:DIMMER_PHASE -notin 'cost','pixels') { throw 'Unknown timer comparison phase' }
 }
 $bad = [Collections.Generic.HashSet[string]]::new()
@@ -162,14 +167,17 @@ function New-RendererBuild([string] $variant) {
         Set-Content $file $source.Replace($entry, 'if (args.Contains("--indicator-trial")) { IndicatorTrial(); return 0; } ' + $entry)
         if ($variant -ne 'combined') { Set-IndicatorTrial -Base $base -Variant $variant }
     }
-    if ($NativeClock) {
-        Copy-Item experiments/qa/RedrawCost.cs "$base/tests/"
+    if ($NativeClock -or $MultiClock) {
+        $fixture = if ($MultiClock) { 'MultiClock' } else { 'RedrawCost' }
+        $flag = if ($MultiClock) { '--multiclock' } else { '--redraw-cost' }
+        Copy-Item "experiments/qa/$fixture.cs" "$base/tests/"
         $file = "$base/tests/Program.cs"
         $source = Get-Content $file -Raw
         $entry = 'if (args.Contains("--latency-target"))'
         if ([regex]::Matches($source, [regex]::Escape($entry)).Count -ne 1) { throw 'Test entry point changed' }
-        Set-Content $file $source.Replace($entry, 'if (args.Contains("--redraw-cost")) { RedrawCost(); return 0; } ' + $entry)
+        Set-Content $file $source.Replace($entry, ('if (args.Contains("{0}")) {{ {1}(); return 0; }} ' -f $flag, $fixture) + $entry)
         if ($variant -eq 'nativeclock') { Set-RedrawTimer -Base $base }
+        if ($variant -eq 'sharedclock') { Set-SharedTimer -Base $base }
     }
     dotnet build "$base/tests" -c Release -v:q
     if ($LASTEXITCODE) { throw 'Compilation failed' }
@@ -227,6 +235,8 @@ function Invoke-RendererTrial($name, $pass, $test) {
         if ($verdict -and $lines -notcontains "PASS $verdict") { throw 'No final verdict' }
         if ($test -eq '--redraw-cost' -and ($lines -notcontains 'REDRAW-COST COMPLETE' -or
             @($lines -match '^REDRAW-COST phase=').Count -ne 8)) { throw 'Incomplete timer measurement' }
+        if ($test -eq '--multiclock' -and ($lines -notcontains 'MULTICLOCK COMPLETE' -or
+            @($lines -match '^MULTICLOCK phase=').Count -ne 12)) { throw 'Incomplete multi-window test' }
         if ($Indicator) {
             $images = @($lines -match '^INDICATOR RENDER ' | Sort-Object -Unique)
             if ($images.Count -ne 6 -or !($lines -match '^INDICATOR HIDE ') -or !($lines -match '^INDICATOR BENCH ')) {
@@ -250,7 +260,8 @@ foreach ($pass in 1,2) {
         if (!$built.ContainsKey($name)) { continue }
         $tests = if ($Indicator) { '--indicator-trial' }
                  elseif ($NativeClock -and $env:DIMMER_PHASE -eq 'cost') { '--redraw-cost' }
-                 elseif ($NativeClock) { '--redraw','--restore','--probe --stamp --strict','--capture --text' }
+                 elseif ($MultiClock -and $env:DIMMER_PHASE -eq 'cost') { '--multiclock' }
+                 elseif ($NativeClock -or $MultiClock) { '--redraw','--restore','--probe --stamp --strict','--capture --text' }
                  elseif ($ShiftPaint -and $env:DIMMER_PHASE -eq 'source') { '--probe --stamp --strict --await-paint','--probe --stamp --strict' }
                  elseif ($ShiftPaint) { '--restore','--probe --stamp --strict','--capture --text' }
                  elseif ($QuickCover) {

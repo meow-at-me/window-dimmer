@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -132,7 +132,7 @@ jobs:
            || inputs.suite == 'trayfocus' && '["control","fixed"]'
            || inputs.suite == 'workerqa' && '["ordering","cost"]'
            || inputs.suite == 'restoreload' && '["current","worker"]'
-           || inputs.suite == 'nativeclock' && '["cost","pixels"]'
+           || (inputs.suite == 'nativeclock' || inputs.suite == 'multiclock') && '["cost","pixels"]'
            || inputs.suite == 'shiftpaint' && '["source","timing"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
@@ -376,12 +376,12 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_PHASE: ${{ matrix.mode }}
         run: .\tests\Compare-Engines.ps1 -ShiftPaint
-      - name: Compare allocations, redraws and protection with two repaint timers
-        if: inputs.suite == 'nativeclock'
+      - name: Compare allocations, redraws and protection with different repaint timers
+        if: inputs.suite == 'nativeclock' || inputs.suite == 'multiclock'
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_PHASE: ${{ matrix.mode }}
-        run: .\tests\Compare-Engines.ps1 -NativeClock
+        run: .\tests\Compare-Engines.ps1 ${{ inputs.suite == 'multiclock' && '-MultiClock' || '-NativeClock' }}
       - name: Compare indicator cost, hide timing and exact rendered pixels
         if: inputs.suite == 'indicator'
         env:
