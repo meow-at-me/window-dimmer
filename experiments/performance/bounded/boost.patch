@@ -1,0 +1,200 @@
+diff --git a/src/Brightness.cs b/src/Brightness.cs
+--- a/src/Brightness.cs
++++ b/src/Brightness.cs
+@@ -20,6 +20,11 @@
+     private Target[]? _tracked;
+     private bool _keepReady;
+     private Shade? _ready;
++    private const int ReuseMs = 300;
++    private readonly DispatcherTimer _shrink = new(DispatcherPriority.ApplicationIdle)
++        { Interval = TimeSpan.FromMilliseconds(ReuseMs) };
++    private Target _sizedFor;
++    private long _expires;
+     public bool Paused { get; private set; }
+     public int Count => _shades.Count;
+     public event Action? Changed;
+@@ -32,6 +37,7 @@
+         _callback = OnWindowEvent;
+         _repair = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(260) };
+         _repair.Tick += (_, _) => Refresh();
++        _shrink.Tick += (_, _) => CompactSpare();
+     }
+
+     public int Level(Target target) => _shades.TryGetValue(target, out var shade) ? shade.Level : 100;
+@@ -48,7 +54,8 @@
+         {
+             candidate = new Shade();
+             candidate.Set(105);
+-            if (_exclude(candidate.Handle)) _ready = candidate;
++            // Prime the first binding with the same off-desktop 1x1 source as a reset.
++            if (_exclude(candidate.Handle) && candidate.Park(false, out _)) _ready = candidate;
+         }
+         catch (Exception error) when (error is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
+         { /* A later adjustment can retry and report the failure in the panel. */ }
+@@ -59,6 +66,8 @@
+     {
+         if (level > 100 && _ready is { } ready)
+         {
++            _shrink.Stop();
++            _sizedFor = default;
+             _ready = null;
+             if (ready.Alive) return ready;
+             ready.Dispose();
+@@ -66,20 +75,44 @@
+         return new Shade();
+     }
+
+-    private void Release(Shade shade)
++    private void CompactSpare()
++    {
++        if (_sizedFor == default) return;
++        _shrink.Stop();
++        _sizedFor = default;
++        if (_ready is not { } spare) return;
++        _ready = null;
++        Release(spare);
++    }
++
++    private void Release(Shade shade, Target previous = default)
+     {
+-        if (_keepReady && _ready == null && shade.Level > 100 && shade.Alive && shade.Park())
+-            _ready = shade;
++        if (_keepReady && _ready == null && shade.Level > 100 && shade.Alive &&
++            shade.Park(!Paused && previous.Alive, out bool retained))
++        {
++            _ready = shade;
++            if (retained)
++            {
++                _sizedFor = previous;
++                _expires = Environment.TickCount64 + ReuseMs;
++                _shrink.Start();
++            }
++        }
+         else shade.Dispose();
+     }
+
+     public void Set(Target target, int value)
+     {
++        // A busy dispatcher can defer the timer. Never extend eligibility
++        // to a different window or beyond the original deadline.
++        if (_sizedFor != default && (_sizedFor != target || Environment.TickCount64 >= _expires ||
++            !target.Alive || !IsWindowVisible(target.Hwnd) || IsIconic(target.Hwnd) || Cloaked(target.Hwnd)))
++            CompactSpare();
+         if (!target.Alive) { Remove(target); return; }
+         int level = Math.Clamp(value, 10, Maximum);
+         if (level == 100)
+         {
+-            Remove(target);
++            Remove(target, brief: true);
+             return;
+         }
+         try
+@@ -132,6 +165,7 @@
+     {
+         Paused = value;
+         Refresh();
++        if (value) CompactSpare();
+         Changed?.Invoke();
+     }
+
+@@ -221,11 +255,11 @@
+         }
+     }
+
+-    private void Remove(Target target, bool reuse = true)
++    private void Remove(Target target, bool reuse = true, bool brief = false)
+     {
+         if (!_shades.Remove(target, out var shade)) return;
+         _tracked = null;
+-        if (reuse) Release(shade);
++        if (reuse) Release(shade, brief ? target : default);
+         else shade.Dispose();
+         if (Count == 0) StopTracking();
+         Changed?.Invoke();
+@@ -241,6 +275,7 @@
+     public void Reset()
+     {
+         StopTracking();
++        CompactSpare();
+         foreach (var shade in _shades.Values) Release(shade);
+         _shades.Clear();
+         _tracked = null;
+diff --git a/src/Shade.cs b/src/Shade.cs
+--- a/src/Shade.cs
++++ b/src/Shade.cs
+@@ -73,11 +73,13 @@
+         if (IsWindowVisible(Handle)) ShowWindow(Handle, 0);
+     }
+
+-    internal bool Park()
+-    {
++    internal bool Park(bool keepSize, out bool retained)
++    {
++        retained = false;
++        keepSize = keepSize && IsWindowVisible(Handle);
+         Hide();
+         _last = default;
+-        return !IsWindowVisible(Handle) && _lightness?.ClearSource() == true &&
++        return !IsWindowVisible(Handle) && _lightness != null && _lightness.ClearSource(keepSize, out retained) &&
+             SetWindowPos(Handle, NotTopmost, 0, 0, 1, 1, Passive);
+     }
+
+diff --git a/src/Lightness.cs b/src/Lightness.cs
+--- a/src/Lightness.cs
++++ b/src/Lightness.cs
+@@ -13,6 +13,8 @@
+     [DllImport("Magnification.dll")] private static extern bool MagInitialize();
+     [DllImport("Magnification.dll")] private static extern bool MagUninitialize();
+     [DllImport("Magnification.dll")] private static extern bool MagSetWindowSource(nint window, Rect source);
++    [DllImport("Magnification.dll")] private static extern bool MagGetWindowSource(nint window, out Rect source);
++    [DllImport("user32.dll")] private static extern nint MonitorFromRect(in Rect rect, uint flags);
+     [DllImport("Magnification.dll")] private static extern bool MagSetColorEffect(nint window, [In] float[] matrix);
+     [DllImport("user32.dll")] private static extern bool InvalidateRect(nint window, nint rect, bool erase);
+
+@@ -76,7 +78,10 @@
+         bool moved = _frame != frame;
+         if (moved)
+         {
+-            if ((_frame.Width != frame.Width || _frame.Height != frame.Height) &&
++            // A parked child has no live source, even when its size matches.
++            var size = _frame;
++            if (size == default && !GetWindowRect(_control, out size)) return false;
++            if ((size.Width != frame.Width || size.Height != frame.Height) &&
+                 !SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, NoZOrder | NoActivate)) return false;
+             if (!MagSetWindowSource(_control, frame)) return false;
+             _frame = frame;
+@@ -93,12 +98,30 @@
+
+     public void Stop() => _redraw.Stop();
+
+-    internal bool ClearSource()
++    internal bool ClearSource(bool keepSize, out bool retained)
+     {
+         Stop();
+-        _frame = default;
+-        return SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate) &&
+-            MagSetWindowSource(_control, new Rect(-32000, -32000, -31999, -31999));
++        int w = _frame.Width, h = _frame.Height;
++        bool detached = _frame == default;
++        retained = keepSize && w is > 0 and <= 1024 && h is > 0 and <= 1024 && w * h <= 262144;
++        _frame = default;
++        if (!retained)
++        {
++            w = h = 1;
++            if (!SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate)) return false;
++        }
++        if (!GetWindowRect(_control, out var child) || child.Width != w || child.Height != h) return false;
++        var blank = new Rect(-32000, -32000, -32000 + w, -32000 + h);
++        if (MonitorFromRect(in blank, 0) != 0) return false;
++        // A resize of an already detached child can leave the correct binding.
++        // A failed or unverifiable detach discards the entire spare.
++        try
++        {
++            if (detached && MagGetWindowSource(_control, out var actual) && actual == blank) return true;
++            return MagSetWindowSource(_control, blank) && MagGetWindowSource(_control, out actual) && actual == blank;
++        }
++        catch (Exception error) when (error is EntryPointNotFoundException or DllNotFoundException)
++        { return false; }
+     }
+
+     public void Dispose()

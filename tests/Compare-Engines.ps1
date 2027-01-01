@@ -1,5 +1,5 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
-param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp)
+param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -7,6 +7,7 @@ if ($Tuning) { $variants = 'control','sized','reverse','slow','automatic' }
 if ($Repaint) { $variants = 'control','pulse','deferred' }
 if ($Observe) { $variants = 'control','pulse','single','deferred' }
 if ($Stamp) { $variants = 'control','nexttick','pulse' }
+if ($Reapply) { $variants = 'control','bounded' }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
@@ -15,8 +16,9 @@ function New-RendererBuild([string] $variant) {
         $dir = New-Item -ItemType Directory -Path "$base/$sub" -Force
         Get-ChildItem -LiteralPath $sub -File | Copy-Item -Destination $dir.FullName
     }
-    if ($variant -in 'events','nexttick') {
+    if ($variant -in 'events','nexttick','bounded') {
         $patch = if ($variant -eq 'events') { 'experiments/events/restore.patch' }
+                 elseif ($variant -eq 'bounded') { 'experiments/performance/bounded/boost.patch' }
                  else { 'experiments/graphics/nexttick/restore.patch' }
         git apply --ignore-space-change --directory=$base $patch
         if ($LASTEXITCODE) { throw 'Patch did not match' }
@@ -103,7 +105,11 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($Stamp) { '--probe --stamp --strict','--observe','--capture --text' }
+        $tests = if ($Reapply) {
+                    $option = if ($name -eq 'bounded') { ' --bounded' } else { '' }
+                    "--reapply$option","--reapply --colors$option",'--latency','--capture --text','--probe --stamp --strict'
+                 }
+                 elseif ($Stamp) { '--probe --stamp --strict','--observe','--capture --text' }
                  elseif ($Observe) { '--observe','--probe --strict' }
                  elseif ($Repaint -and $pass -eq 1) { '--probe --strict','--restore','--redraw','--capture --text','--focus','--backlog' }
                  elseif ($Repaint) { '--probe --strict','--restore','--latency' }

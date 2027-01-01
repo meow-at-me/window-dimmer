@@ -93,6 +93,7 @@ internal static partial class Program
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             if (args.Contains("--latency-target")) { LatencyTarget(); return 0; }
             if (args.Contains("--cover-window")) { CoverWindow(); return 0; }
+            if (args.Contains("--reapply")) { Reapply(args.Contains("--colors"), args.Contains("--bounded")); return 0; }
             if (args.Contains("--power")) { Power(args.Contains("--cover"), args.Contains("--reverse")); return 0; }
             if (args.Contains("--multi")) { MultiBoost(); return 0; }
             if (args.Contains("--backlog")) { Backlog(args.Contains("--drain")); return 0; }
