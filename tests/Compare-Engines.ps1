@@ -137,7 +137,7 @@ function New-RendererBuild([string] $variant) {
         $entry = 'if (args.Contains("--latency-target"))'
         if (!$source.Contains($entry)) { throw 'Test entry point changed' }
         Set-Content $file $source.Replace($entry, 'if (args.Contains("--indicator-trial")) { IndicatorTrial(); return 0; } ' + $entry)
-        if ($variant -ne 'control') { Set-IndicatorTrial -Base $base -Variant $variant }
+        if ($variant -ne 'combined') { Set-IndicatorTrial -Base $base -Variant $variant }
     }
     dotnet build "$base/tests" -c Release -v:q
     if ($LASTEXITCODE) { throw 'Compilation failed' }

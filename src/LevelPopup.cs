@@ -20,7 +20,9 @@ internal sealed class LevelPopup : NativeWindow
     [DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(nint hwnd, nint dest,
         ref Native.Point origin, ref Native.Point size, nint src, ref Native.Point offset, uint key, ref uint blend, uint flags);
 
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(950) };
+    private const int DismissAfterMs = 950;
+    private readonly DispatcherTimer _timer = new();
+    private long _displayedAt;
     private bool _dark;
     private int _lastLevel;
     private uint _dpi;
@@ -40,7 +42,12 @@ internal sealed class LevelPopup : NativeWindow
         });
         int disableTransitions = 1;
         DwmSetWindowAttribute(Handle, 3, ref disableTransitions, sizeof(int));
-        _timer.Tick += (_, _) => Dismiss();
+        _timer.Tick += (_, _) =>
+        {
+            double remaining = DismissAfterMs - System.Diagnostics.Stopwatch.GetElapsedTime(_displayedAt).TotalMilliseconds;
+            if (remaining <= 0) Dismiss();
+            else _timer.Interval = TimeSpan.FromMilliseconds(Math.Ceiling(remaining));
+        };
     }
 
     protected override void WndProc(ref Message message)
@@ -64,20 +71,21 @@ internal sealed class LevelPopup : NativeWindow
         g.ScaleTransform(scale, scale);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var surface = new SolidBrush(Color.FromArgb(230, dark ? Color.FromArgb(13, 13, 13) : Color.White));
-        using var ink = new SolidBrush(dark ? Color.WhiteSmoke : Color.FromArgb(17, 17, 17));
+        using var ink = new SolidBrush(Color.FromArgb(230, dark ? Color.FromArgb(13, 13, 13) : Color.White));
         using var rim = new Pen(dark ? Color.FromArgb(43, 43, 43) : Color.FromArgb(229, 229, 229));
-        using var track = new SolidBrush(dark ? Color.FromArgb(48, 48, 48) : Color.FromArgb(222, 222, 222));
-        void Fill(Brush brush, RectangleF rect, float radius, Pen? border = null)
+        using var path = new GraphicsPath();
+        void Fill(RectangleF rect, float radius, Pen? border = null)
         {
-            using var path = new GraphicsPath();
+            path.Reset();
             path.AddRoundedRectangle(rect, new SizeF(radius, radius));
-            g.FillPath(brush, path);
+            g.FillPath(ink, path);
             if (border != null) g.DrawPath(border, path);
         }
-        Fill(surface, new RectangleF(.5f, .5f, 201, 55), 14, rim);
-        Fill(track, new RectangleF(46, 26, 88, 4), 2);
-        Fill(ink, new RectangleF(46, 26, 88f * level / Brightness.Maximum, 4), 2);
+        Fill(new RectangleF(.5f, .5f, 201, 55), 14, rim);
+        ink.Color = dark ? Color.FromArgb(48, 48, 48) : Color.FromArgb(222, 222, 222);
+        Fill(new RectangleF(46, 26, 88, 4), 2);
+        ink.Color = dark ? Color.WhiteSmoke : Color.FromArgb(17, 17, 17);
+        Fill(new RectangleF(46, 26, 88f * level / Brightness.Maximum, 4), 2);
         using var align = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center };
         g.DrawString("\uE706", _symbol, ink, new RectangleF(9, 4, 30, 48), align);
         align.Alignment = StringAlignment.Far;
@@ -147,8 +155,13 @@ internal sealed class LevelPopup : NativeWindow
             }
             _position = point;
         }
-        _timer.Stop();
-        _timer.Start();
+        // Only the first display schedules work. A tick checks the most recent display.
+        _displayedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!_timer.IsEnabled)
+        {
+            _timer.Interval = TimeSpan.FromMilliseconds(DismissAfterMs);
+            _timer.Start();
+        }
     }
 
     public void Dismiss()

@@ -2,7 +2,7 @@
 function Set-IndicatorTrial {
     param(
         [Parameter(Mandatory)][string] $Base,
-        [Parameter(Mandatory)][ValidateSet('deadline','draw','combined')][string] $Variant
+        [Parameter(Mandatory)][ValidateSet('control','deadline','draw')][string] $Variant
     )
     $ErrorActionPreference = 'Stop'
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
@@ -28,13 +28,15 @@ function Set-IndicatorTrial {
         }
         $source.Replace($Old, $New.ReplaceLineEndings([string][char]10))
     }
-    if ($Variant -in 'deadline','combined') {
+    # The integrated source already contains both changes. Undo each one
+    # independently in the copies used as controls.
+    if ($Variant -in 'control','draw') {
         $fields = @'
     private const int DismissAfterMs = 950;
     private readonly DispatcherTimer _timer = new();
     private long _displayedAt;
 '@
-        $source = & $once '    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(950) };' $fields
+        $source = & $once $fields '    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(950) };'
         $tick = @'
         _timer.Tick += (_, _) =>
         {
@@ -43,7 +45,7 @@ function Set-IndicatorTrial {
             else _timer.Interval = TimeSpan.FromMilliseconds(Math.Ceiling(remaining));
         };
 '@
-        $source = & $once '        _timer.Tick += (_, _) => Dismiss();' $tick
+        $source = & $once $tick '        _timer.Tick += (_, _) => Dismiss();'
         $restart = @'
         _timer.Stop();
         _timer.Start();
@@ -57,9 +59,9 @@ function Set-IndicatorTrial {
             _timer.Start();
         }
 '@
-        $source = & $once $restart $display
+        $source = & $once $display $restart
     }
-    if ($Variant -in 'draw','combined') {
+    if ($Variant -in 'control','deadline') {
         $before = @'
         using var surface = new SolidBrush(Color.FromArgb(230, dark ? Color.FromArgb(13, 13, 13) : Color.White));
         using var ink = new SolidBrush(dark ? Color.WhiteSmoke : Color.FromArgb(17, 17, 17));
@@ -93,7 +95,7 @@ function Set-IndicatorTrial {
         ink.Color = dark ? Color.WhiteSmoke : Color.FromArgb(17, 17, 17);
         Fill(new RectangleF(46, 26, 88f * level / Brightness.Maximum, 4), 2);
 '@
-        $source = & $once $before $after
+        $source = & $once $after $before
     }
     Set-Content -LiteralPath $file.FullName -Value $source -Encoding utf8 -NoNewline
 }
