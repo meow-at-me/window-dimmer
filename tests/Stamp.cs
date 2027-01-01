@@ -170,15 +170,17 @@ internal static partial class Program
                 foreach (int polarity in new[] { -1, 1 })
                     foreach (int gray in new[] { 64, 80, 96, 112, 128 })
                     {
-                        SendMessage(hwnd, 0x8005, gray, polarity);
+                        var calibration = SendMessage(hwnd, 0x8005, gray, polarity);
                         Pump(150);
+                        if (awaitPaint && (calibration <= 0 || SendMessage(hwnd, 0x8006, 0, 0) != calibration))
+                            throw new InvalidOperationException("STAMP missing visible fixture paint acknowledgment");
                         if (!Applied() || !Match(gray, polarity))
                             throw new InvalidOperationException($"STAMP INCONCLUSIVE calibration {level}% gray={gray} sign={polarity}");
                     }
                 Console.WriteLine($"STAMP calibrated {level}% both polarities, five grays");
                 int old = 128, sign = 1;
                 List<StampTrial> trials = [];
-                int acknowledged = 0;
+                int acknowledged = 0, ackWrong = 0, otherWrong = 0;
                 double waited = 0;
                 foreach (int next in colors)
                 {
@@ -192,6 +194,7 @@ internal static partial class Program
                         throw new InvalidOperationException("STAMP INCONCLUSIVE marked stripe visible while minimized");
                     sign = -sign;
                     var revision = SendMessage(hwnd, 0x8005, next, sign);
+                    bool confirmed = false;
                     if (awaitPaint)
                     {
                         // Only the synthetic target can acknowledge its own paint. Minimized
@@ -199,17 +202,23 @@ internal static partial class Program
                         var wait = Stopwatch.StartNew();
                         while (revision > 0 && wait.ElapsedMilliseconds < 45)
                         {
-                            if (SendMessage(hwnd, 0x8006, 0, 0) == revision) { acknowledged++; break; }
+                            if (SendMessage(hwnd, 0x8006, 0, 0) == revision) { acknowledged++; confirmed = true; break; }
                             System.Threading.Thread.Sleep(1);
                         }
                         waited += wait.Elapsed.TotalMilliseconds;
                     }
                     trials.Add(ObserveStamp(hwnd, () => ReadStamp(dst, point, sign), models));
+                    if (awaitPaint && trials[^1].Wrong)
+                    {
+                        if (confirmed) ackWrong++;
+                        else otherWrong++;
+                    }
                     old = next;
                     Pump(16);
                 }
                 if (awaitPaint)
-                    Console.WriteLine($"SOURCE-PAINT {level}% acknowledged={acknowledged}/{trials.Count} total-wait-ms={waited:F2}");
+                    Console.WriteLine($"SOURCE-PAINT {level}% acknowledged={acknowledged}/{trials.Count} total-wait-ms={waited:F2} " +
+                        $"ack-wrong={ackWrong}/{acknowledged} unconfirmed-wrong={otherWrong}/{trials.Count - acknowledged}");
                 int wrong = trials.Count(t => t.Wrong);
                 int reverted = trials.Count(t => t.Reverted), lost = trials.Count(t => t.Lost);
                 int unsettled = trials.Count(t => !t.Settled);

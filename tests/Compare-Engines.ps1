@@ -84,13 +84,27 @@ function New-RendererBuild([string] $variant) {
         $light = "$base/src/Lightness.cs"
         $shade = "$base/src/Shade.cs"
         $before = (Get-Content $light -Raw).ReplaceLineEndings()
-        $after = $before.Replace('            InvalidateRect(_control, 0, false);' + [Environment]::NewLine + '            _redraw.Start();',
-            '            if (moved || IsWindowVisible(_host)) InvalidateRect(_control, 0, false);' + [Environment]::NewLine + '            _redraw.Start();')
+        $action = @'
+            _onShow = !moved && !IsWindowVisible(_host);
+            if (!_onShow) InvalidateRect(_control, 0, false);
+            _redraw.Start();
+'@
+        $after = $before.Replace('            InvalidateRect(_control, 0, false);' + [Environment]::NewLine + '            _redraw.Start();', $action)
         if ($after -eq $before) { throw 'No restore request found' }
-        $after = $after.Replace('    public void Stop()', '    internal void Present() => InvalidateRect(_control, 0, false);' + [Environment]::NewLine + '    public void Stop()')
+        $present = @'
+    private bool _onShow;
+    internal void Present()
+    {
+        if (!_onShow) return;
+        _onShow = false;
+        if (!InvalidateRect(_control, 0, false)) throw new Win32Exception();
+    }
+    public void Stop() { _onShow = false; _redraw.Stop(); }
+'@
+        $after = $after.Replace('    public void Stop() => _redraw.Stop();', $present)
         Set-Content $light $after
         $before = Get-Content $shade -Raw
-        $after = $before.Replace('_last = frame;', 'if (!visible && _last == frame) _lightness?.Present(); _last = frame;')
+        $after = $before.Replace('_last = frame;', 'if (!visible) _lightness?.Present(); _last = frame;')
         if ($after -eq $before) { throw 'Missing show path' }
         Set-Content $shade $after
     }
