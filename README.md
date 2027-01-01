@@ -166,6 +166,8 @@ The tray panel uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.s
 
 On this branch, keeping two windows at 50% and 125% used about **13–14 MiB** of private working set before the panel had ever opened. Opening the panel raised the total to about **100–108 MiB**. With both windows still adjusted, it fell to **26–36 MiB** after the panel had been hidden for 50 seconds. These [two Windows VM measurements](docs/restore-tests.md#two-adjusted-windows-with-the-panel-hidden) include the app and its WebView2 children. They exclude Windows compositor memory and GPU surfaces.
 
+For longer sessions, the [four-hour brightening test](docs/restore-tests.md#what-the-long-sessions-cover) reached **96.1 MiB** of private committed memory. That figure includes the test windows and counts memory Windows has committed even if it is no longer resident. We have yet to measure four hours of resident memory in the packaged app.
+
 For the lightest start, enable **Launch at sign-in** and use the shortcuts. The app starts in the tray without loading the browser. For a manual tray-only start, run `.\WindowDimmer.exe --background` in PowerShell.
 
 Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open needs to start the browser again. On a fresh Windows test desktop the first panel took several seconds to become interactive. Your existing levels stay applied. New adjustments may take longer while the panel loads.
