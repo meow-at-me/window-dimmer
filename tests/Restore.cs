@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 using static WindowDimmer.Native;
 
@@ -79,6 +81,72 @@ internal static partial class Program
             Report($"visible to aligned {level}%", gap);
             Report($"restore through DWM {level}%", composed);
             CheckLayer(layer, level, $"same layer after {count} restores");
+            controller.Reset();
+        }
+    }
+
+    // Keep the renderer on its normal dispatcher. A separate thread sends
+    // minimize/restore requests, checks geometry and waits for composition.
+    // It never drains UI messages or calls application code while timing.
+    private static void ObserveRestore(Brightness controller, Target target)
+    {
+        controller.Prepare();
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        nint hwnd = target.Hwnd;
+        foreach (int level in new[] { 50, 125 })
+        {
+            controller.Set(target, level);
+            DispatchFor(TimeSpan.FromMilliseconds(350));
+            nint layer = controller.Overlay(target);
+            CheckLayer(layer, level, "protected observer fixture");
+            var frame = new DispatcherFrame();
+            var monitor = Task.Run(() =>
+            {
+                List<double> gap = [], total = [], composed = [];
+                var timer = new Stopwatch();
+                void Until(Func<bool> done)
+                {
+                    while (!done())
+                    {
+                        if (timer.ElapsedMilliseconds > 3000) throw new TimeoutException("Observer timed out");
+                        Thread.Yield();
+                    }
+                }
+                try
+                {
+                    for (int i = 0; i < 80; i++)
+                    {
+                        timer.Restart();
+                        RequestShow(hwnd, 6);
+                        Until(() => IsIconic(hwnd) && !IsWindowVisible(layer));
+                        WaitForComposition();
+                        timer.Restart();
+                        RequestShow(hwnd, 4);
+                        Until(() => IsWindowVisible(hwnd) && !IsIconic(hwnd));
+                        double visible = timer.Elapsed.TotalMilliseconds;
+                        Until(() => IsWindowVisible(layer) && GetWindow(hwnd, Prev) == layer &&
+                            GetWindowRect(layer, out Rect bounds) && bounds == Frame(hwnd));
+                        double aligned = timer.Elapsed.TotalMilliseconds;
+                        gap.Add(aligned - visible);
+                        total.Add(aligned);
+                        if (!GetWindowDisplayAffinity(layer, out var mode) || mode != ExcludeFromCapture ||
+                            !GetLayeredWindowAttributes(layer, out _, out var alpha, out var flags) ||
+                            (flags & 2) == 0 || alpha != Shade.Alpha(level))
+                            throw new InvalidOperationException("Observed wrong layer or protection");
+                        WaitForComposition();
+                        composed.Add(timer.Elapsed.TotalMilliseconds);
+                        // Let pending repaints finish before the next minimize.
+                        Thread.Sleep(85);
+                    }
+                    Report($"independent visible to aligned {level}%", gap);
+                    Report($"independent request to layer {level}%", total);
+                    Report($"independent request through DWM {level}%", composed);
+                }
+                finally { dispatcher.BeginInvoke(DispatcherPriority.Normal, () => frame.Continue = false); }
+            });
+            Dispatcher.PushFrame(frame);
+            monitor.GetAwaiter().GetResult();
+            Check(controller.Overlay(target) == layer && controller.Level(target) == level, "observer kept layer and level");
             controller.Reset();
         }
     }

@@ -1,10 +1,11 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
-param([switch] $Tuning, [switch] $Repaint)
+param([switch] $Tuning, [switch] $Repaint, [switch] $Observe)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
 if ($Tuning) { $variants = 'control','sized','reverse','slow','automatic' }
 if ($Repaint) { $variants = 'control','pulse','deferred' }
+if ($Observe) { $variants = 'control','pulse','single','deferred' }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
@@ -24,6 +25,12 @@ function New-RendererBuild([string] $variant) {
         Copy-Item 'experiments/graphics/pulse/Lightness.cs' "$base/src/" -Force
         git apply --ignore-space-change --directory=$base experiments/graphics/deferred/timer.patch
         if ($LASTEXITCODE) { throw 'Timer patch did not match' }
+    }
+    if ($variant -eq 'single') {
+        $pulse = Get-Content 'experiments/graphics/pulse/Lightness.cs' -Raw
+        $single = $pulse.Replace('Arm(++_generation, 0)', 'Arm(++_generation, 2)')
+        if ($single -eq $pulse) { throw 'Pulse schedule has changed' }
+        Set-Content "$base/src/Lightness.cs" $single
     }
     if ($variant -in 'mag','dwm','deferred') {
         $file = "$base/src/Shade.cs"
@@ -91,7 +98,8 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($Repaint -and $pass -eq 1) { '--probe --strict','--restore','--redraw','--capture --text','--focus','--backlog' }
+        $tests = if ($Observe) { '--observe','--probe --strict' }
+                 elseif ($Repaint -and $pass -eq 1) { '--probe --strict','--restore','--redraw','--capture --text','--focus','--backlog' }
                  elseif ($Repaint) { '--probe --strict','--restore','--latency' }
                  elseif ($Tuning -and $pass -eq 1) { '--redraw','--latency','--capture --text','--power' }
                  elseif ($Tuning) { '--latency','--redraw','--probe --strict' }

@@ -97,7 +97,7 @@ internal static partial class Program
             if (args.Contains("--backlog")) { Backlog(args.Contains("--drain")); return 0; }
             if (args.Contains("--soak")) { Soak(args.Contains("--boost")); return 0; }
             if (args.Contains("--latency") || args.Contains("--restore") || args.Contains("--probe") ||
-                args.Contains("--redraw") || args.Contains("--stress"))
+                args.Contains("--observe") || args.Contains("--redraw") || args.Contains("--stress"))
             {
                 Latency(!args.Contains("--cold"), args);
                 return 0;
