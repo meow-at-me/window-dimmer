@@ -31,6 +31,10 @@ internal static partial class Program
     private static extern nint FindWindowEx(nint parent, nint after, string name, string? caption);
     [DllImport("user32.dll")]
     private static extern bool EnumThreadWindows(uint thread, EnumProc callback, nint data);
+    [DllImport("user32.dll")]
+    private static extern int GetKeyboardLayoutList(int size, [Out] nint[]? layouts);
+    [DllImport("user32.dll")]
+    private static extern nint GetKeyboardLayout(uint thread);
 
     private sealed class InputEditor : Forms.Form
     {
@@ -104,6 +108,13 @@ internal static partial class Program
                 throw new InvalidOperationException("Input fixture lost focus. Stopping immediately.");
         }
         Guard();
+        // Inventory the disposable editor thread without changing its language.
+        // Unicode packets alone are never evidence of a working Korean IME.
+        var layouts = new nint[GetKeyboardLayoutList(0, null)];
+        int loaded = GetKeyboardLayoutList(layouts.Length, layouts);
+        bool korean = Array.Exists(layouts, layout => (layout & 0xffff) == 0x0412);
+        Console.WriteLine($"KOREAN-LAYOUT enumerated={loaded} loaded={korean} " +
+            $"active={(GetKeyboardLayout(0) & 0xffff) == 0x0412} composition=UNVERIFIED");
         var point = field.PointToScreen(new System.Drawing.Point(32, 32));
         if (WindowFromPoint(new Point(point.X, point.Y)) != field.Handle)
             throw new InvalidOperationException("The fixture is covered.");

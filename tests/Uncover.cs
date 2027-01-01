@@ -156,10 +156,13 @@ internal static partial class Program
             foreach (var (level, protectedPass) in new[] { (100, false), (50, false), (125, false), (50, true), (125, true) })
             {
                 using var controller = protectedPass ? new Brightness() : new Brightness(_ => true);
+                nint focus = GetForegroundWindow();
+                Require(focus != 0, "no foreground window to monitor");
                 controller.Prepare();
                 controller.Set(target, level);
                 Pump(250);
-                nint layer = controller.Overlay(target), focus = GetForegroundWindow();
+                nint layer = controller.Overlay(target);
+                if (GetForegroundWindow() != focus) throw new InvalidOperationException("QUICK-COVER FAIL initial foreground changed");
                 int expected = protectedPass ? 100 : level;
                 int old = 128, sign = 1;
                 bool Matches()
@@ -224,7 +227,7 @@ internal static partial class Program
                         bool enter = action == "enter-hide", raise = action == "raise-behind";
                         int count = level == 125 && !protectedPass ? 4 : 2;
                         List<StampTrial> trials = [];
-                        List<double> holds = [];
+                        List<double> holds = [], toOpaque = [];
                         int invalid = 0, blends = 0, adjustedCapture = 0, changed = 0, changedWrong = 0;
                         for (int i = 0; i < count; i++)
                         {
@@ -242,12 +245,12 @@ internal static partial class Program
                             }
                             Verify(false);
                             Require(Matches(), "prior stamp");
+                            var clock = Stopwatch.StartNew();
                             bool placed = enter
                                 ? SetWindowPos(front, 0, frame.Left, frame.Top, 0, 0, NoActivate | NoZOrder | NoSize)
                                 : SetWindowPos(front, Topmost, frame.Left, frame.Top, frame.Width, frame.Height,
                                     NoActivate | (raise ? NoMove | NoSize : Show));
                             Require(placed, "cover placement");
-                            var clock = Stopwatch.StartNew();
                             // A requested move or HWND hit alone is not evidence
                             // the cover was ever composited over the marker.
                             while (ReadStamp(dst, point, sign) != null || !Solid())
@@ -256,6 +259,7 @@ internal static partial class Program
                                 Forms.Application.DoEvents();
                                 Thread.Sleep(1);
                             }
+                            toOpaque.Add(clock.Elapsed.TotalMilliseconds);
                             clock.Restart();
                             Verify(true);
                             Require(WindowFromPoint(new Point(frame.Right - 30, point.Y)) == (enter ? hwnd : front),
@@ -267,12 +271,13 @@ internal static partial class Program
                             // Keep the source fixed for the short dwell and
                             // half the medium trials to isolate dwell time.
                             bool change = dwell == 75 && i >= count / 2;
+                            nint revision = 0;
                             if (change)
                             {
                                 changed++;
                                 next = old == 128 ? 96 : 128;
                                 sign = -sign;
-                                SendMessage(hwnd, 0x8005, next, sign);
+                                revision = SendMessage(hwnd, 0x8005, next, sign);
                                 models = StampModels(expected, old, next);
                             }
                             while (clock.ElapsedMilliseconds < dwell)
@@ -283,6 +288,8 @@ internal static partial class Program
                             }
                             Verify(true);
                             Require(ReadStamp(dst, point, sign) == null && Solid(), "cover lost before release");
+                            if (change) Require(revision > 0 && SendMessage(hwnd, 0x8006, 0, 0) == revision,
+                                "source paint unfinished at release");
                             bool unmarked = false, blended = false, captured = false;
                             Stamp? Read()
                             {
@@ -328,16 +335,24 @@ internal static partial class Program
                         int wrong = trials.Count(t => t.Wrong), lost = trials.Count(t => t.Lost);
                         int reverted = trials.Count(t => t.Reverted), unsettled = trials.Count(t => !t.Settled);
                         int onTime = holds.Count(ms => ms <= (dwell == 2 ? 34 : 150));
-                        bool partial = invalid > 0 || trials.Count != count || unsettled > 0 || onTime == 0;
+                        bool partial = invalid > 0 || trials.Count != count || unsettled > 0 || onTime != count;
                         bool error = wrong + lost + reverted + adjustedCapture > 0;
                         string result = partial ? "INCOMPLETE" : error ? "MISMATCH" : "CLEAN";
                         string label = $"{action} level={level} protected={protectedPass} dwell={dwell}";
                         Console.WriteLine($"QUICK-COVER {label} mode={mode} gray={coverGray} result={result} n={trials.Count}/{count} " +
+                            $"request-to-opaque={toOpaque.Min():F2}..{toOpaque.Max():F2}ms " +
                             $"verified-to-release={holds.Min():F2}..{holds.Max():F2}ms on-time={onTime}/{holds.Count} wrong-first={wrong} " +
                             $"steady-wrong={wrong - changedWrong}/{trials.Count - changed} changed={changed} changed-wrong={changedWrong} " +
                             $"wrong-after-flush={trials.Count(t => t.WrongAfterFlush)} reverted={reverted} lost-marker={lost} " +
                             $"unrecognized={invalid} unsettled={unsettled} blend-seen={blends} captured-adjusted={adjustedCapture} " +
                             $"foreground-sampled={focus != 0} " + string.Join(" ", trials.GroupBy(t => t.First).Select(g => $"{g.Key}={g.Count()}")));
+                        // Color alone misses an opaque surface that persists
+                        // after reveal. Keep the full interval, including blanks.
+                        if (unsettled == 0)
+                        {
+                            Report($"quick cover {label} release to first marked", trials.Select(t => t.FirstAt).ToList());
+                            Report($"quick cover {label} release to correct", trials.Select(t => t.CorrectAt).ToList());
+                        }
                         var gaps = trials.Where(t => t.Wrong && t.CorrectAt >= 0 && !t.Lost).Select(t => t.CorrectAt - t.FirstAt).ToList();
                         if (gaps.Count != 0) Report($"quick cover {label} wrong to correct", gaps);
                         groups++;

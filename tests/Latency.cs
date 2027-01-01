@@ -14,7 +14,7 @@ internal static partial class Program
     // Separate process so WinEvent tracking sees real out-of-process move events.
     private static void LatencyTarget()
     {
-        int gray = 128, stamp = 0;
+        int gray = 128, stamp = 0, requested = 0, painted = 0;
         WindowProc proc = (hwnd, message, w, l) =>
         {
             if (message == 0x8005)
@@ -22,9 +22,13 @@ internal static partial class Program
                 gray = Math.Clamp((int)w, 64, 128);
                 stamp = (int)l;
                 InvalidateRect(hwnd, 0, false);
-                return 0;
+                return ++requested;
             }
+            // Acknowledges only a completed paint in this synthetic window.
+            // Composition and visibility still require a pixel observation.
+            if (message == 0x8006) return painted;
             if (message != 15) return DefWindowProc(hwnd, message, w, l);
+            int painting = requested;
             var dc = GetDC(hwnd);
             try
             {
@@ -48,6 +52,7 @@ internal static partial class Program
                     System.Drawing.Brushes.White, 75, 30);
             }
             finally { ReleaseDC(hwnd, dc); ValidateRect(hwnd, 0); }
+            painted = painting;
             return 0;
         };
         var wc = new WindowClass { Name = "WindowDimmer.LatencyFixture", Procedure = proc,
