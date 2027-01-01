@@ -29,7 +29,7 @@ internal static partial class Program
         Dispatcher.PushFrame(frame);
     }
 
-    private static void Power()
+    private static void Power(bool cover, bool reverse)
     {
         using var controller = new Brightness();
         using var fixture = new Sample(120, 80, "Idle CPU");
@@ -65,6 +65,11 @@ internal static partial class Program
             string usage = dwmDelta is { } value ? $"{value.TotalMilliseconds / seconds / 10:F2}%" : "unavailable";
             Console.WriteLine($"CPU {state} cpu={delta:F1} ms over {seconds:F2} s one-core={delta / seconds / 10:F2}% allocated={allocated} bytes session-dwm={usage}");
         }
+        if (cover)
+        {
+            CoverLoad(controller, target, Measure, reverse);
+            return;
+        }
         Measure("ready");
         controller.Set(target, 50);
         Measure("dim");
@@ -80,6 +85,49 @@ internal static partial class Program
         Measure("paused");
         controller.Reset();
         Measure("reset");
+    }
+
+    // A covered window can remain visible to USER32 and retain its live surface.
+    // Compare identical layouts with adjustment off, dimmed and brightened.
+    private static void CoverLoad(Brightness controller, Target target, Action<string> measure, bool reverse)
+    {
+        if (Environment.GetEnvironmentVariable("DIMMER_RUNNER") != "github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
+            throw new InvalidOperationException("Requires a disposable Windows runner");
+        using var front = new Sample(0, 0, "Opaque foreground sample");
+        var area = Monitor(MonitorFromPoint(new Point(0, 0), 2)).Work;
+        int x = area.Left + 24, y = area.Top + 24;
+        int width = Math.Min(960, area.Width - 48), height = Math.Min(600, area.Height - 48);
+        Check(width >= 320 && height >= 240 &&
+            SetWindowPos(target.Hwnd, Topmost, x, y, width, height, NoActivate | Show),
+            $"protected load fixture {width}x{height}");
+        var cases = new[] { (100, 0), (50, 0), (125, 0), (125, 50), (50, 50), (100, 50),
+                            (100, 100), (50, 100), (125, 100) };
+        if (reverse) Array.Reverse(cases);
+        foreach (var (level, covered) in cases)
+        {
+            if (covered == 0) ShowWindow(front.Handle, 0);
+            else if (!SetWindowPos(front.Handle, Topmost, x - 4, y - 4,
+                width * covered / 100 + 8, height + 8, NoActivate | Show))
+                throw new InvalidOperationException("Failed to position foreground sample");
+            controller.Set(target, level);
+            Pump(300);
+            void Verify()
+            {
+                bool Hit(int offset, nint expected) =>
+                    WindowFromPoint(new Point(x + offset, y + height / 2)) == expected;
+                var layer = controller.Overlay(target);
+                Check(Hit(width / 4, covered == 0 ? target.Hwnd : front.Handle) &&
+                    Hit(width * 3 / 4, covered == 100 ? front.Handle : target.Hwnd) &&
+                    !IsIconic(target.Hwnd) && controller.Level(target) == level &&
+                    (level == 100 ? layer == 0 : GetWindow(target.Hwnd, Prev) == layer),
+                    $"coverage={covered} level={level} hit test and stacking");
+                if (level != 100) CheckLayer(layer, level, "background layer");
+            }
+            Verify();
+            measure($"level{level}-cover{covered}");
+            Verify();
+        }
     }
 
     private static Process? DesktopCompositor(int session)

@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -172,6 +172,11 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Measure-Gpu.ps1
+      - name: Measure composition under an opaque foreground window
+        if: inputs.suite == 'cover'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Measure-Gpu.ps1 -Cover
       - name: Real desktop input into a disposable text editor
         if: inputs.suite == 'live' || inputs.suite == 'menu' || inputs.suite == 'dispatch'
         timeout-minutes: 12

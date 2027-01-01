@@ -1,3 +1,4 @@
+param([switch] $Cover)
 # The Windows runner may report synthetic GPU instances or no matching rows.
 # Preserve missing data. Do not translate these readings into power or wattage.
 $ErrorActionPreference = 'Stop'
@@ -14,12 +15,15 @@ function Get-EngineReading($samples, $processId) {
     if ($found.Count) { return ($found | Measure-Object -Property UtilizationPercentage -Maximum).Maximum }
 }
 $i=0
-foreach ($project in 'previous/tests','tests','tests','previous/tests') {
+$projects = if ($Cover) { 'tests','tests' } else { 'previous/tests','tests','tests','previous/tests' }
+foreach ($project in $projects) {
     $i++
     Write-Host "DEVICE trial=$i project=$project"
     $log = Join-Path $env:RUNNER_TEMP "power-$i.log"
     $test = "$project/bin/Release/net10.0-windows/WindowDimmer.Tests.dll"
-    $p = Start-Process dotnet -ArgumentList "$test --power" -PassThru -WindowStyle Hidden -RedirectStandardOutput $log
+    $flags = '--power'
+    if ($Cover) { $flags += ' --cover'; if ($i -eq 2) { $flags += ' --reverse' } }
+    $p = Start-Process dotnet -ArgumentList "$test $flags" -PassThru -WindowStyle Hidden -RedirectStandardOutput $log
     try {
         $dwm = Get-Process -Name dwm | Where-Object SessionId -eq $p.SessionId | Select-Object -First 1
         $data = @{}
@@ -44,7 +48,10 @@ foreach ($project in 'previous/tests','tests','tests','previous/tests') {
         $p.WaitForExit()
         Get-Content $log
         if ($p.ExitCode) { throw 'Power test failed' }
-        foreach ($state in 'ready','dim','boost','minimized','paused','reset') {
+        $states = if ($Cover) {
+            foreach ($percent in 0,50,100) { foreach ($level in 100,50,125) { "level$level-cover$percent" } }
+        } else { 'ready','dim','boost','minimized','paused','reset' }
+        foreach ($state in $states) {
             foreach ($who in 'app','dwm') {
                 if (!$data.ContainsKey($state)) { Write-Host "ENGINE $state $who unavailable"; continue }
                 Write-EngineReadings "$state $who" $data[$state][$who]
