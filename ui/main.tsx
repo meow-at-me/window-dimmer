@@ -121,15 +121,19 @@ function Preferences({ state }: { state: State }) {
   </div>
 }
 
-function Panel({ state }: { state: State }) {
+// The key handler outlives individual lists of window titles and icons.
+function useEscapeAction(action: "back" | "hide") {
   useEffect(() => {
     const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) send(state.settings ? "back" : "hide")
+      if (e.key === "Escape" && !e.defaultPrevented) send(action)
     }
     window.addEventListener("keydown", close)
     return () => window.removeEventListener("keydown", close)
-  }, [state.settings])
+  }, [action])
+}
 
+function Panel({ state }: { state: State }) {
+  useEscapeAction(state.settings ? "back" : "hide")
   return <TooltipProvider delayDuration={450}>
     <main className="flex h-dvh flex-col">
       <header className="flex h-[58px] shrink-0 items-center gap-1 border-b px-3.5">
