@@ -8,10 +8,11 @@ These tests run on disposable Windows desktops. The test harness and experimenta
 
 - A hidden layer gets a chance to follow its target immediately on a restore, show, foreground or location event. The normal queue still handles stacking changes and the 260 ms recovery check remains in place.
 - Minimizing stops the brightening timer. An unchanged source rectangle can resume without resizing the magnifier or binding the source again. Resetting a window still clears its source.
-- A tray launch defers the full panel. The native indicator reuses fonts and its current drawing surface, then releases the bitmap on hide. The panel sends only changed slider levels to WebView2.
+- A tray launch defers the full panel. The native indicator reuses fonts and its current drawing surface, schedules one hide deadline per burst, and releases its bitmap on hide. The panel sends only changed slider levels to WebView2.
 - New profiles start with **Ctrl + Shift** for the wheel. Saved shortcuts survive an upgrade.
 - The mouse hook queues each accepted adjustment at normal dispatcher priority and returns immediately. It does not wait for a paint or for the brightness operation to finish.
 - [The panel fix](https://github.com/meow-at-me/window-dimmer/commit/d726ddd) keeps the newest slider edit visible until Windows reports that it has processed that command. The brightness renderer and shortcut logic are unchanged from 34b27fd.
+- The panel records the foreground window at the start of a tray request. Its Escape handler retains only the current action when the window list changes.
 
 ## What changed on screen
 
@@ -32,6 +33,18 @@ The [integrated comparison](https://github.com/meow-at-me/window-dimmer/actions/
 At 125%, the changed-content series showed the unadjusted color 3 times and an unexpected color 18 times. The longest interval from the first identifiable sample to the first correct color in that series was 62.95 ms. A [previous comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53088504326) saw 2 errors in 30 changed-content restores, with a correction taking up to 74.89 ms. An [earlier two-gray test](https://github.com/meow-at-me/window-dimmer/actions/runs/53086777121) saw a mixed color 11 times in 30 trials. One example was 144 instead of 160 after the source changed from 96 to 128. This matches mixing the new gray with the previous brightened image. Error counts vary by run. The earlier test used a different sequence of grays, so these fractions cannot establish a trend.
 
 The [stage trace](https://github.com/meow-at-me/window-dimmer/actions/runs/53088933293) shows where time goes. In the warmed trials, resizing the native child took about 17–19 ms. Binding a source took another 31–48 ms. Setting opacity, verifying protection and moving the host were usually under 2 ms combined. A first paint can add further delay after the layer is positioned.
+
+A [same-desktop repeat with marked pixels](https://github.com/meow-at-me/window-dimmer/actions/runs/53106209945) ran identical tests against 0.1.2 and the candidate. The protected 125% restore median through DWM was 63.59 ms in 0.1.2 and 31.73 ms in the candidate. At 50% the medians were 15.40 and 15.42 ms.
+
+| First marked observation | 0.1.2 | Candidate |
+| --- | ---: | ---: |
+| Wrong first color after a changed 125% restore | 30/30 | 16/30 |
+| Median time from restore to correct stripe at 125% | 151.67 ms | 110.95 ms |
+| Wrong first color when revealing a changed 125% window | 60/60 | 58/60 |
+| Wrong first color at 50% or 100% on reveal | 0/120 | 0/120 |
+| Wrong captured reference on protected reveals at 50% and 125% | 0/24 | 0/24 |
+
+All 16 incorrect restores in the candidate matched the new source mixed with its previous copy. The interval to the first correct sample reached 76.57 ms. The older build lost the marker during 29 restores, so a direct comparison of this interval would omit most of its errors. On reveal, the candidate picked up a signature consistent with the black cover in 29 trials and the enhanced gray cover in 29 more. These local observations used a synthetic layer with exclusion bypassed. Protected checks measured the original source through capture and could not inspect the local layer.
 
 ## Which renderer to keep testing
 
@@ -85,6 +98,8 @@ The [first show-time comparison](https://github.com/meow-at-me/window-dimmer/act
 
 The queued variant passed the color checks on this machine. It also added about 15 ms to the median protected composition wait. Independent timing from visible target to aligned layer stayed close to 2.2 ms with all four paths. An aligned layer can still contain an earlier image.
 
+On a [second desktop](https://github.com/meow-at-me/window-dimmer/actions/runs/53104982002), the queued request missed 1/60 first samples at 125%. Its protected DWM medians were 47.38 and 47.35 ms versus 31.79 and 31.71 ms without the extra paint. The immediate and synchronous requests missed 4/60 and 0/60 at 125%, respectively. The synchronous option also missed two samples at 50%. All three variants remain rejected.
+
 ### How often to repaint
 
 The [repaint and resize trials](https://github.com/meow-at-me/window-dimmer/actions/runs/53090753265) tested a stationary window whose text and gray patches change. All five builds failed at least one color check.
@@ -117,6 +132,14 @@ If you have this problem, select **Settings → Mouse wheel → Ctrl + Shift** o
 In the [controlled repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53090083349), both Ctrl/Shift orders preserved focus and all 1,116 characters, including 36 during setup and 60 after each of 18 changes. During another 20 background restores per order, 80 more characters arrived in order in the focused editor. Maximum time from injection to the editor's change notification was 5.53 ms with Ctrl first and 3.10 ms with Shift first. The maximum wheel-to-native-level times in those phases were 47.66 and 77.26 ms. Neither metric includes physical display refresh. The wheel-off control passed the wheel through without displaying an indicator.
 
 An [earlier repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53089715986) stopped before the last reset because the runner terminal covered the second window. Holding both fixtures above the terminal let the test verify that both returned to 100% with no visible replacement layers. The test never returns focus to the editor to hide a focus change.
+
+### Switching editors during startup
+
+The [typing check](https://github.com/meow-at-me/window-dimmer/actions/runs/53106601735) sent 300 ordered letters and digits to another process over 15 seconds per configuration, starting two seconds before requesting a panel. The editor was unadjusted. Both the default shortcut and disabled wheel delivered 300/300 with no focus loss. During startup, the longest delay from a guarded input batch to the editor’s text change was 1.54 ms with the shortcut and 1.27 ms without it. The panel reached the first ready notification 7.76 and 6.24 seconds after the request. The request used the second-launch signal. That path never asks to activate the panel.
+
+The [tray check](https://github.com/meow-at-me/window-dimmer/actions/runs/53107595865) found a different problem. A tray open initially sampled the foreground **after** constructing the first panel. When the test switched from editor A to B during construction, the older code activated the panel and B lost focus. The fix remembers A when the tray callback begins. It only requests activation if that window is still in front.
+
+A [fresh-profile repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53107893813) reversed the order. The older code again took focus. The fix kept focus in B in both runs, with zero foreground events for the application. Without an editor switch, the panel activated as intended on every run. A test-only signal invoked the tray handler in a packaged background process. Both editors were in another process. The fixture paused creation, granted both builds the same foreground permission, and checked the visible WPF panel, focus through the first WebView2 state and a normal quit. This reproduces a switch during the callback, without physically clicking the taskbar.
 
 ### Wheel scheduling
 
@@ -180,9 +203,24 @@ An [earlier combined stress job](https://github.com/meow-at-me/window-dimmer/act
 
 The [stress repeat after the panel fix](https://github.com/meow-at-me/window-dimmer/actions/runs/53102153471) measured medians of 15.34 ms at 50% and 31.41 ms at 125% over 500 restores each. At 125%, p95 was 47.77 ms, p99 was 125.72 ms and the maximum was 157.83 ms. Continuous adjustments measured 16.28 ms at the median and 16.48 ms at p95 over 200 trials. The first prepared boost took 112.05 ms. The [packaged input repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53102140651) passed both Ctrl/Shift orders and the disabled control.
 
+### Indicator cost and timing
+
+The [first run](https://github.com/meow-at-me/window-dimmer/actions/runs/53106111785), [repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53106487051) and [integrated check](https://github.com/meow-at-me/window-dimmer/actions/runs/53107005932) each tested 10,000 calls in batches of 100, then reversed the variant order. The control already reuses fonts and a bitmap. It is the experimental code before the timer and drawing changes, **not** 0.1.2.
+
+| Integrated build, both orders | Managed bytes per display call | Total display time for 10,000 calls |
+| --- | ---: | ---: |
+| Control | 849–850 | 3.16–3.67 s |
+| Reuse the hide timer until the deadline | 409–410 | 3.03–3.24 s |
+| Reuse the brush and path within a draw | 689–690 | 3.13–3.15 s |
+| Both changes | 249–250 | 3.01–3.02 s |
+
+The combined change reduced managed allocations per call by about 70%. Display calls exclude the message pump between batches and the later timer tick. This does not measure total app memory. In the integrated check, both themes at three scales produced the same six pixel checksums as the control. The combined indicator hid 965–982 ms after the last adjustment. The tests also verified click-through, foreground ownership, exclusion and graphics object cleanup.
+
+The [integrated stress run](https://github.com/meow-at-me/window-dimmer/actions/runs/53107017403) measured 1,130 bytes per wheel callback including the harness, down from 1,730 in the earlier heap comparison. The 10,000 callbacks took 0.30 ms at the median and 0.44 ms at p95. All 1,000 foreground switches and 500 rapid panel cycles completed. Across 500 restores at 125%, the DWM median was 31.42 ms, p95 was 53.85 ms, p99 was 62.95 ms and the maximum was 70.35 ms. During 200 continuous changes the DWM median was 16.29 ms and p95 was 16.53 ms. The first boost took 96.51 ms through DWM. These timings do not establish when the color was correct.
+
 ### What the long sessions cover
 
-The [four-hour sessions](https://github.com/meow-at-me/window-dimmer/actions/runs/53086103655) use [the earlier harness](https://github.com/meow-at-me/window-dimmer/blob/1bca676/tests/Stress.cs#L69-L112). The controller and renderer match the integrated build. Later changes affect the wheel shortcut, its dispatch priority and replies to the panel. The long sessions call the controller directly and do not exercise those paths.
+The [four-hour sessions](https://github.com/meow-at-me/window-dimmer/actions/runs/53086103655) use [the earlier harness](https://github.com/meow-at-me/window-dimmer/blob/1bca676/tests/Stress.cs#L69-L112). The controller and renderer match the integrated build. Later changes affect the wheel shortcut, its dispatch priority, the indicator, panel activation and replies to the panel. The long sessions call the controller directly and do not exercise those paths.
 
 Each runner has two synthetic windows. Every ten seconds the first alternates between 50% and 55% or between 125% and 130%. Every sixth cycle pauses both windows for one second. The harness checks the first layer's handle, visibility and capture exclusion, the second window's stored level of 75%, the tracked count and warnings. It samples GDI and USER object counts against a threshold of 20 above the starting value. Private commit covers the entire harness process, including the synthetic windows. It is a different measure from the packaged app's private working set.
 
@@ -232,6 +270,47 @@ The candidate used 0.6–1.1 MiB less in the two-window scenario before opening 
 
 Both builds spent several seconds awaiting the WebView2 controller on their first run. The candidate also spent 381 ms entering the WebView2 environment creation call before it showed the window. The older build made its first 401 ms environment request after showing the window. These observations locate delays in the application. They cannot isolate the effects of a new browser profile, virtualization and accessibility observation. A window becoming visible does not mean a slider is ready.
 
+### Brightness input during the first panel open
+
+The [startup comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53105808968) sent 40 alternating 125% and 130% requests to the active test window as the panel opened from the tray process. It directed hotkey messages to the listener, checked the applied layer and capture protection, and left UI Automation out of the first 12 seconds. The three builds ran on different fresh desktops.
+
+| Environment creation | First change | Median | p95 | Slowest change | Private working set before adjusting |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| At the first open, before showing | 421 ms | 13 ms | 122 ms | 421 ms | 12.1 MiB |
+| After showing | 515 ms | 4 ms | 138 ms | 515 ms | 12.0 MiB |
+| Prepare during tray startup | 40 ms | 13 ms | 47 ms | 266 ms | 13.3 MiB |
+
+Starting earlier improved the first request on this desktop. It left a 266 ms stall near controller readiness. Delaying environment creation moved the work to a different point. Neither approach meets the responsiveness requirement. These timings measure the requested layer state. They exclude physical keyboard latency and display scanout.
+
+### Running the controller on a separate thread
+
+The [first comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53107161865) and [second comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53107899307) moved layer ownership and hotkeys to a dedicated Windows dispatcher in an experimental background build. The low-level mouse hook retained its own thread. Each entry represents the first launch on a fresh VM with the same 40 directed requests as above.
+
+| Implementation | p95 delay | Worst delay | Two adjusted windows, panel unopened |
+| --- | ---: | ---: | ---: |
+| Current, run 1 | 138 ms | 612 ms | 13.1 MiB |
+| Separate thread, run 1 | 25 ms | 30 ms | 14.1 MiB |
+| Current, run 2 | 127 ms | 521 ms | 12.9 MiB |
+| Separate thread, run 2 | 25 ms | 31 ms | 13.9 MiB |
+
+Both packaged trials also passed ordered input with the two Ctrl/Shift orders and a disabled wheel. The [independent checks](https://github.com/meow-at-me/window-dimmer/actions/runs/53108112603) observed the actual native levels in order when a queued wheel event was followed by reset (95 → 100) or a slider assignment (95 → 125). The trial covered two simulated refusals after real capture protection on a hidden layer, shortcut settings, recovery, an adjustment while hidden, indicator protection and shutdown with a pending UI notification.
+
+The cost test dispatched 10,000 changes in each of eight groups, half with repeated 16 ms UI stalls. All 80,000 reached the expected native level. With the UI responsive, the ordinary dispatcher used 1,145 and 1,146 managed bytes per operation at one and 50 targets. The separate thread used 2,404 and 3,754 bytes respectively. Process CPU for 50 targets rose from 1.44 to 2.94 seconds per 10,000 operations. This synthetic test includes the producer and observers. It measures owner dispatch and state copying, without a physical wheel or DWM completion. The prototype remains isolated.
+
+### Managed heap tuning
+
+The [.NET memory conservation setting](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector#conserve-memory) can trade smaller heaps for more collections and longer pauses. The [isolated comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53105499889) tested 0, 6 and 9 without changing the shipped configuration. Each input VM confirmed the selected runtime value, then completed 10,000 wheel callbacks, 1,000 foreground switches and 500 panel cycles. The packaged app ran separately in both orders.
+
+| Setting | Managed heap after 500 cycles | Cumulative GC pause | Wheel callback p95 | 125% restore p95 | Packaged tray with two adjustments, forward / reverse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0, default | 35.5 MiB | 0 ms | 0.51 ms | 48.35 ms | 14.0 / 14.0 MiB |
+| 6 | 19.9 MiB | 4.75 ms | 0.47 ms | 47.85 ms | 13.2 / 14.0 MiB |
+| 9 | 2.1 MiB | 10.19 ms | 0.61 ms | 47.94 ms | 13.0 / 14.0 MiB |
+
+The default process had yet to collect its heap at the last sample. The smallest reading followed a generation 2 collection. These snapshots include unreachable objects until the next collection. All three measured 1,730 allocated bytes per simulated notch including the test code. The comparison found no consistent reduction in packaged tray memory across both orders. Keep the default.
+
+An [initial combined run](https://github.com/meow-at-me/window-dimmer/actions/runs/53104418207) timed out during foreground switching. A [diagnostic repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53104976321) completed the first workload in both orders. Subsequent processes in each VM failed on the second foreground switch. Windows declined the request and focus stayed on the source. The overlay never became the foreground window at that checkpoint. The final comparison used a fresh VM for each foreground test and kept all 1,000 switches.
+
 ### Panel alternatives
 
 | [Panel-only experiment](https://github.com/meow-at-me/window-dimmer/actions/runs/53089537357) | Open | Hidden 50 s | Reopen after 50 s | Quick reopen | EXE size |
@@ -241,6 +320,8 @@ Both builds spent several seconds awaiting the WebView2 controller on their firs
 | Standalone WPF experiment with settings | 36.8 MiB | 37.2 MiB | 97 ms | 86 ms | 165.33 MiB |
 
 These three builds ran on another shared runner. WebView2 used seven processes with the panel open and one after 50 seconds. Each WPF option used one. The basic panel lacks settings and still bundles WebView2. The [standalone experiment](../experiments/panel/README.md) passed slider changes at 50%, 125% and 100%, pause, resume, light and dark selection, shortcut selection, indicator persistence and return to the window list. An [earlier run](https://github.com/meow-at-me/window-dimmer/actions/runs/53088690422) caught a checkbox that failed to save via UI Automation. The corrected experiment listens to state changes. Drag behavior and screen reader announcements still need assessment. The standard panel remains WebView2.
+
+A [later panel comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53107644644) measured WebView2 at 94.9 MiB open and 24.3 MiB after 50 seconds hidden. The standalone WPF panel measured 36.8 and 37.3 MiB, respectively. The native experiment needs less memory with the panel open. WebView2 still releases more when the panel stays hidden.
 
 A [window lifetime experiment](https://github.com/meow-at-me/window-dimmer/actions/runs/53090960687) kept a sample window brightened to 125% while hiding the standalone WPF panel. After each of two 50-second waits, the retained panel used 41.0 and 46.4 MiB. Closing the panel after 45 seconds gave 40.7 and 38.3 MiB, with a different window handle on reopen. Both preserved the level and reset correctly. An [earlier pair of runs](https://github.com/meow-at-me/window-dimmer/actions/runs/53090315502) produced 40.8 and 37.1 MiB for retention versus 40.6 and 47.2 MiB for disposal. Recreating the window has no consistent memory advantage in these samples.
 
@@ -309,6 +390,18 @@ In a [third trial](https://github.com/meow-at-me/window-dimmer/actions/runs/5310
 
 A previously displayed window and a newly created one gave different results even with the exact handle. Timing and window styles also differed. Treat this as an unresolved local artifact. No automatic filter or extra polling ships in the candidate.
 
+The [event-filter comparison](https://github.com/meow-at-me/window-dimmer/actions/runs/53107281742) reused one screen DC for both opaque checks and verified five exact pixels twice using CAPTUREBLT. It kept the 34 ms limit for a nominal 2 ms hold, and 150 ms for a 75 ms hold. Every pass collected all 30 groups. All 20 passes also had timing overruns, so the run failed. The figures below include late trials and cannot establish a reliable error rate.
+
+| Filter strategy | Wrong first local color at 125%, both covers | 125% holds over budget |
+| --- | ---: | ---: |
+| No filter | 25/96 | 27/96 |
+| Include all visible windows above the target in the exclusion list | 2/96 | 30/96 |
+| Refresh exclusions on window events | 9/96 | 33/96 |
+| Also repaint after a changed filter | 10/96 | 30/96 |
+| Test harness supplies the exact cover after observing it | 1/96 | 31/96 |
+
+Even the reference with a known handle showed a blend on gray. The 480 protected observations recorded no adjusted first sample. None of the automatic filters qualified for use.
+
 ## Measurement limits
 
 The hosted machines use virtual graphics. They cannot establish physical display latency, high-refresh performance, GPU energy usage or battery drain. CPU samples cover the harness process over eight seconds, expressed relative to one logical processor. A zero means the counter was below its resolution during that interval. The desktop compositor runs in a different process.
@@ -373,7 +466,7 @@ gh workflow run windows.yml --ref perf/restore -f suite=compare -f benchmark=fal
 | Suite | What it runs |
 | --- | --- |
 | `checks` | Full panel and recovery controls, shortcut conflicts, focus and indicator visibility, capture exclusion, text rendering, window edges, idle cleanup, installer upgrade and removal. Enable the benchmark option for time to an enabled slider and memory across the app and its WebView2 children. |
-| `compare` | Runs the same harness against version 0.1.2 and the candidate in the same VM. Includes restoration, adjustment, movement, pixel sampling and CPU time. |
+| `compare` | Runs the same harness against version 0.1.2 and the candidate in the same VM. Includes restoration, adjustment, movement, pixel sampling, CPU time, marked restores and both cover colors. |
 | `frames` | Repeats the timing and pixel tests on the candidate alone. |
 | `stress` | 500 restores each at 50% and 125%, then 200 trials per repeated timing group. The 10,000 synthetic wheel adjustments, 1,000 foreground changes, 500 rapid panel opens and 1–50 concurrent dimmed windows run with a 32 MiB .NET heap limit. WebView2, native graphics and the OS are outside that limit. Separate steps cover three simultaneous boosts and a short endurance test. |
 | `live` | Exercise the packaged app through the Windows input queue. Test both Ctrl/Shift orders, the disabled wheel, concurrent restores, exact editor text, foreground ownership and capture exclusion. |
@@ -399,10 +492,15 @@ gh workflow run windows.yml --ref perf/restore -f suite=compare -f benchmark=fal
 | `filter` | Exclude a known opaque window before or during coverage and compare with an unfiltered reference. |
 | `paint` | Trace parent paint, background erase and refresh requests around a reveal in four disposable builds. |
 | `dynamic` | Compare unfiltered magnification with two temporary builds that discover higher windows. Repeat the long reveal, text, marked restore and CPU checks in reverse order. |
+| `fastfilter` | Test filters driven by window events and a reference that excludes a cover after its pixels become visible. Retain both layered pixel checks and the same timing limits. |
 | `quick` | Exercise short and partial cover transitions in four builds, including a control that knows the covering window. |
 | `pair` | Keep two windows adjusted to 50% and 125%. Measure the packaged host and its WebView2 children, then time both rows becoming available on first use and after hiding. |
 | `startup` | On independent desktops, trace the first and second tray activations of each build, separating WebView2 environment creation, controller creation, page readiness and delivery of the first state. |
 | `loading` | Apply 40 directed brightness steps while opening a panel. Compare environment creation before and after showing, plus a separate build that prepares it on background startup. |
+| `typing` | Send ordered text to another editor before, during and after opening the panel from the tray process. Use Ctrl + Shift and repeat with the wheel disabled. |
+| `trayfocus` | Switch editors during first panel creation, compare the old and corrected tray activation paths, and require ordinary activation with no switch. |
+| `worker` | Compare the current tray process with an isolated native dispatcher while WebView2 loads, then test the packaged experiment with both modifier orders and the wheel disabled. |
+| `workerqa` | Check the native worker’s command order, capture refusal, cleanup, allocations and dispatch latency with one and 50 targets. |
 | `indicator` | Compare indicator pixel checksums across two themes and three scales. Test hide timing, focus, click-through, capture exclusion, resource lifetime and 10,000 updates. |
 | `heap` | Test .NET memory conservation at settings 0, 6 and 9 with two active windows, panel cycles, input bursts and restore timings. |
 | `sharing` | Check fresh synthetic color markers in Chrome window and monitor capture on separate Windows VMs. No media is saved or transmitted. Exit code 77 means the path could not be verified. |

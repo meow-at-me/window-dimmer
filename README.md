@@ -1,8 +1,8 @@
 # Window Dimmer
 
-> **Experimental branch.** The links below install the published version. This branch is on hold. Above 100%, a window can briefly show the wrong brightness after a restore or pick up color from a window that just moved away. Keep sensitive windows at **100% or lower**. See [restore and input results](docs/restore-tests.md) for the measurements and limits.
+> **Experimental branch.** The links below install the published version. This branch is on hold. **Version 0.1.2 and the experimental build** can briefly show the wrong color above 100% after restoring a window or moving another window away. For sensitive content, keep the level at **100% or lower**. Click a window’s percentage to return to **100%**. See [restore and input results](docs/restore-tests.md) for the measurements and limits.
 >
-> **If typing stalls after scrolling**, press `Esc` to close any open menu. In **Settings → Mouse wheel**, select **Ctrl + Shift** or **Off**. Version 0.1.2 starts with **Alt + Shift**. The experimental build defaults to **Ctrl + Shift** and keeps any saved choice.
+> If a menu opens after you use the wheel, release both keys and press `Esc` to close the menu. In **Settings → Mouse wheel**, choose **Ctrl + Shift** or **Off**. Pressing Shift before Alt can open a Windows menu even with the wheel shortcut off. Version 0.1.2 starts with **Alt + Shift**. The experimental build defaults to **Ctrl + Shift** and keeps any saved choice.
 
 Dim a bright PDF to 60%, leave a video at 100%, and brighten a dark editor to 125%. Even two windows of the same app can have different levels. Your laptop's display brightness stays where you set it.
 
@@ -16,9 +16,9 @@ For 64-bit Windows 11 or Windows 10 version 2004 and later. Tested on Windows 11
 
 1. **Choose one download.** For a regular installation, open `WindowDimmer-Setup-x64.msi` and launch **Window Dimmer** from the Start menu. To try it without installing, save `WindowDimmer.exe` in a folder you plan to keep and run it there.
 2. **Open two windows.** In Chrome or Edge, press `Ctrl + N` to open a separate window. Place the two windows side by side.
-3. **Dim just one.** Point at the first window. Hold the keys shown at the bottom of the panel and scroll down. Each notch lowers its level by 5 percentage points. The other window stays at 100%.
+3. **Dim just one.** In **Settings → Mouse wheel**, choose **Ctrl + Shift**. Point at the first window, hold `Ctrl + Shift` and scroll down. Each notch lowers its level by 5 percentage points. The other window stays at 100%.
 4. **Restore it.** Hold the same keys and press the mouse wheel like a button. You can also click the percentage next to the window in the panel.
-5. **Brighten one window.** Scroll up past 100%, or drag the slider past the small vertical mark. Try **120%** on a dark editor. Click its percentage to restore the original picture.
+5. **Optional, try brightening.** Drag a slider past the small vertical mark on a test window. Start at **110%**. If you see a flash or an earlier image when switching windows, click the percentage to return to **100%**.
 
 If you use a trackpad or a mouse without a middle button, open the panel and drag a slider. The app icon is in the notification area near the clock, sometimes under **Show hidden icons** (`^`). Running the EXE again also reopens the panel.
 
@@ -134,6 +134,7 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 | Neither shortcut works | Use the sliders. Look for a warning in the panel and check that dimming is active. If the shortcuts are set to **Off**, choose a key pair in Settings. |
 | The settings could not be saved | Current changes work until you quit. Check that you can write to `%LOCALAPPDATA%\WindowDimmer`, then change a preference to retry. |
 | The panel moved off screen | Click the tray icon or run Window Dimmer again. It checks the available work area when reopened. |
+| The panel and tray both stop responding | Open Task Manager with `Ctrl + Shift + Esc`. Under **Details**, select `WindowDimmer.exe` and choose **End task**. The adjustments disappear when the app closes. Saved preferences stay on disk. |
 | A dark patch gets out of place | Pause and resume, or choose **Reset all** from the tray. If needed, quit Window Dimmer. Closing the process removes its overlays. |
 | A brightened window briefly shows an old color | Return it to **100%**. To make it stand out, try dimming the surrounding windows instead. This also reduces the work Windows does while other apps overlap it. |
 | The number jumps back after dragging or holding an arrow key | Check the final percentage. On this experimental branch the panel keeps the requested value visible until Windows confirms the result. The published installer does not include that change. |
@@ -167,7 +168,7 @@ On this branch, keeping two windows at 50% and 125% used about **13–14 MiB** o
 
 For the lightest start, enable **Launch at sign-in** and use the shortcuts. The app starts in the tray without loading the browser. For a manual tray-only start, run `.\WindowDimmer.exe --background` in PowerShell.
 
-Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open needs to start the browser again. On a fresh Windows test desktop the first panel took several seconds to become interactive. Your existing levels stay applied while the panel opens.
+Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open needs to start the browser again. On a fresh Windows test desktop the first panel took several seconds to become interactive. Your existing levels stay applied. New adjustments may take longer while the panel loads.
 
 The indicator uses a small native bitmap. Shortcuts and the indicator work without opening the panel. Windows loads code directly from the portable file to reduce private memory. The installer compresses the same EXE for download. See [memory and launch measurements](docs/verification.md) for results and limitations.
 
