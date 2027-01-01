@@ -24,7 +24,7 @@ internal static partial class Program
         ShowWindow(window, 4);
         SetWindowPos(window, Topmost, 0, 0, 0, 0, NoSize | NoMove | Show | NoActivate);
         var timeout = Stopwatch.StartNew();
-        while (IsWindow(window) && timeout.Elapsed.TotalSeconds < 60)
+        while (IsWindow(window) && timeout.Elapsed.TotalMinutes < 12)
         {
             Forms.Application.DoEvents();
             Thread.Sleep(1);
@@ -33,7 +33,7 @@ internal static partial class Program
         GC.KeepAlive(proc);
     }
 
-    private static void Latency(bool prepare)
+    private static void Latency(bool prepare, string[] args)
     {
         _ = System.Windows.Application.Current ?? new System.Windows.Application
             { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
@@ -63,6 +63,9 @@ internal static partial class Program
             var frame = Frame(target.Hwnd);
             var p = new Point(frame.Left + 40, frame.Top + 40);
             Check(WindowFromPoint(p) == target.Hwnd, "latency sample unobstructed");
+            if (args.Contains("--restore")) { RestoreTrials(controller, target, args.Contains("--full") ? 500 : 50); return; }
+            if (args.Contains("--probe")) { ProbeRestore(target, p); return; }
+            if (args.Contains("--stress")) { Stress(controller, target, p); return; }
             var watch = new Stopwatch();
             double Now() => watch.Elapsed.TotalMilliseconds;
             if (prepare)
@@ -163,7 +166,7 @@ internal static partial class Program
             {
                 var a = pair.Value.Order().ToArray();
                 double P(double percentile) => a[(int)Math.Ceiling(a.Length * percentile) - 1];
-                Console.WriteLine($"{pair.Key,-29} n={a.Length,2} p50={P(.5),7:F2} p95={P(.95),7:F2} max={a[^1],7:F2} ms");
+                Console.WriteLine($"{pair.Key,-29} n={a.Length,2} p50={P(.5),7:F2} p95={P(.95),7:F2} p99={P(.99),7:F2} max={a[^1],7:F2} ms");
             }
             // Keep sampling outside the timing loops. The target lives in a
             // separate process, so the samples only include the controller.

@@ -2,6 +2,11 @@ name: Windows checks
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: Tests to run on an isolated Windows desktop
+        type: choice
+        options: [checks, compare, stress, apps]
+        default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
         type: boolean
@@ -16,6 +21,7 @@ permissions:
 
 jobs:
   windows:
+    if: inputs.suite == 'checks'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -95,6 +101,58 @@ jobs:
           path: artifacts/release/
           if-no-files-found: error
           retention-days: 3
+
+  experiments:
+    if: inputs.suite != 'checks'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build test harness
+        run: |
+          dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+          npm.cmd --prefix ui ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd --prefix ui run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build tests -c Release
+      - uses: actions/checkout@v6
+        if: inputs.suite == 'compare'
+        with:
+          ref: 5a984f046a8efb1a24ebe075727e3b4ddf9c0e4a
+          path: previous
+          persist-credentials: false
+      - name: Same harness on 0.1.2 and candidate
+        if: inputs.suite == 'compare'
+        run: |
+          Copy-Item tests/*.cs previous/tests -Force
+          Copy-Item ui/dist previous/ui/dist -Recurse
+          dotnet build previous/tests -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($suite in '--restore','--latency','--probe') {
+            foreach ($build in 'previous/tests','tests') {
+              Write-Host "TEST $build $suite"
+              dotnet run --project $build -c Release --no-build -- $suite
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Stress test
+        if: inputs.suite == 'stress'
+        run: |
+          dotnet run --project tests -c Release --no-build -- --restore --full
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tests -c Release --no-build -- --stress
+      - name: Installed desktop applications
+        if: inputs.suite == 'apps'
+        run: dotnet run --project tests -c Release --no-build -- --browsers --vscode --obsidian --office
 
   draft:
     needs: windows
