@@ -1,0 +1,137 @@
+diff --git a/src/Brightness.cs b/src/Brightness.cs
+--- a/src/Brightness.cs
++++ b/src/Brightness.cs
+@@ -172,12 +172,20 @@
+         }
+         if (Paused) return;
+         var target = FindTarget(hwnd);
+-        // Keep restoration out of the queue behind unrelated window events.
+-        // A late location event can be the first one with usable bounds.
+-        if (target != default && type is 23 or 0x8002 or 0x8018 or 0x800B or 3 &&
+-            _shades.TryGetValue(target, out var shade) && !IsWindowVisible(shade.Handle) &&
+-            IsWindowVisible(hwnd) && !IsIconic(hwnd))
+-            RefreshOne(target, false);
++        // Handle a visibility edge before the coalesced move/stacking pass.
++        // A minimize notification can precede IsIconic. Keep the queued retry
++        // if the edge hasn't actually happened yet.
++        if (target != default && _shades.TryGetValue(target, out var shade))
++        {
++            bool leaving = type is 22 or 0x8003 or 0x8017;
++            bool returning = type is 23 or 0x8002 or 0x8018 or 0x800B or 3;
++            if ((leaving && IsWindowVisible(shade.Handle)) ||
++                (returning && !IsWindowVisible(shade.Handle) && IsWindowVisible(hwnd) && !IsIconic(hwnd)))
++            {
++                RefreshOne(target, false);
++                if (type != 3 && IsWindowVisible(shade.Handle) == returning) return;
++            }
++        }
+
+         // Reordering and foreground changes can affect multiple layers.
+         if (type is 3 or 0x8004) target = default;
+diff --git a/src/Shade.cs b/src/Shade.cs
+--- a/src/Shade.cs
++++ b/src/Shade.cs
+@@ -67,10 +67,12 @@
+         Level = level;
+     }
+
+-    public void Hide()
++    private void Hide(bool detach = false)
+     {
+         _lightness?.Stop();
+-        if (IsWindowVisible(Handle)) ShowWindow(Handle, 0);
++        if (!IsWindowVisible(Handle)) return;
++        ShowWindow(Handle, 0);
++        if (detach && _lightness?.Detach() == false) throw new Win32Exception();
+     }
+
+     internal bool Park()
+@@ -85,7 +87,7 @@
+     {
+         if (paused || !IsWindowVisible(target) || IsIconic(target) || Cloaked(target))
+         {
+-            Hide();
++            Hide(detach: true);
+             return;
+         }
+
+@@ -93,7 +95,7 @@
+         var monitor = MonitorFromWindow(target, 0);
+         if (frame.Width < 1 || frame.Height < 1 || monitor == 0)
+         {
+-            Hide();
++            Hide(detach: true);
+             return;
+         }
+
+diff --git a/src/Lightness.cs b/src/Lightness.cs
+--- a/src/Lightness.cs
++++ b/src/Lightness.cs
+@@ -15,12 +15,15 @@
+     [DllImport("Magnification.dll")] private static extern bool MagSetWindowSource(nint window, Rect source);
+     [DllImport("Magnification.dll")] private static extern bool MagSetColorEffect(nint window, [In] float[] matrix);
+     [DllImport("user32.dll")] private static extern bool InvalidateRect(nint window, nint rect, bool erase);
+-
++    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
++
++    private static readonly TimeSpan SteadyInterval = TimeSpan.FromMilliseconds(33);
+     private static bool _initialized;
+     private readonly nint _host;
+     private readonly nint _control;
+     private readonly DispatcherTimer _redraw = new(DispatcherPriority.Background)
+-        { Interval = TimeSpan.FromMilliseconds(33) };
++        { Interval = SteadyInterval };
++    private int _fastTicks;
+     private Rect _frame;
+     private bool _disposed;
+
+@@ -66,26 +69,36 @@
+             {
+                 if (!IsWindowVisible(_host)) { _redraw.Stop(); return; }
+                 InvalidateRect(_control, 0, false);
++                if (_fastTicks > 0 && --_fastTicks == 0) _redraw.Interval = SteadyInterval;
+             };
+         }
+         catch { Dispose(); throw; }
+     }
+
++    // Drop the source binding only while hidden. Keep the host, control and
++    // dimensions so a same-size restore needs no child resize.
++    internal bool Detach()
++    {
++        if (IsWindowVisible(_host)) return false;
++        int top = GetSystemMetrics(77); // SM_YVIRTUALSCREEN
++        return MagSetWindowSource(_control, new Rect(_frame.Left, top - _frame.Height, _frame.Right, top));
++    }
++
+     public bool Align(Rect frame)
+     {
+-        bool moved = _frame != frame;
+-        if (moved)
+-        {
+-            if ((_frame.Width != frame.Width || _frame.Height != frame.Height) &&
+-                !SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, NoZOrder | NoActivate)) return false;
+-            if (!MagSetWindowSource(_control, frame)) return false;
+-            _frame = frame;
+-        }
+-        // Minimize stops repainting but keeps the control and source. Resume
+-        // without reallocating the surface when its geometry has not changed.
+-        if (moved || !_redraw.IsEnabled)
+-        {
+-            InvalidateRect(_control, 0, false);
++        bool resume = !_redraw.IsEnabled && _frame != default;
++        if (!resume && frame == _frame) return true;
++        if ((_frame.Width != frame.Width || _frame.Height != frame.Height) &&
++            !SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, NoZOrder | NoActivate)) return false;
++        if (!MagSetWindowSource(_control, frame)) return false;
++        _frame = frame;
++        InvalidateRect(_control, 0, false);
++        if (!_redraw.IsEnabled)
++        {
++            // A restored app may paint after the WinEvent. Request two early
++            // repaints on the existing background timer without waiting for DWM.
++            _fastTicks = resume ? 2 : 0;
++            _redraw.Interval = resume ? TimeSpan.FromMilliseconds(8) : SteadyInterval;
+             _redraw.Start();
+         }
+         return true;

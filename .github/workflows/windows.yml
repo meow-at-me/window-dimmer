@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -155,6 +155,25 @@ jobs:
             }
           }
           if ($failed.Count) { throw "Failed comparisons $failed" }
+      - name: Real desktop input into a disposable text editor
+        if: inputs.suite == 'live'
+        timeout-minutes: 5
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: |
+          .\build.ps1 -UseBuiltPanel -SkipInstaller
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item experiments/qa/LiveInput.cs tests
+          $entry = 'if (args.Contains("--latency-target"))'
+          $code = Get-Content tests/Program.cs -Raw
+          if (!$code.Contains($entry)) { throw 'Test entry point changed' }
+          $code.Replace($entry, 'if (args.Contains("--live-input")) { LiveInput(); return 0; } ' + $entry) | Set-Content tests/Program.cs
+          dotnet run --project tests -c Release -- --live-input
+      - name: Compare isolated renderers in both orders
+        if: inputs.suite == 'engines'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Compare-Engines.ps1
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:
