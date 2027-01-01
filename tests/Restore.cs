@@ -83,6 +83,77 @@ internal static partial class Program
         }
     }
 
+    // Source repaint with no window movement. The caller has already verified
+    // the fixture PID, class and hit-test point. Measure the same marked stripe
+    // as ProbeRestore. Keep the screen reader off the dispatcher.
+    private static void ProbeRedraw(Target target, Point point)
+    {
+        using var controller = new Brightness(_ => true);
+        controller.Prepare();
+        using var image = new System.Drawing.Bitmap(18, 1);
+        using var graphics = System.Drawing.Graphics.FromImage(image);
+        nint dst = graphics.GetHdc();
+        int missed = 0;
+        try
+        {
+            foreach (int level in new[] { 100, 50, 125 })
+            {
+                controller.Set(target, level);
+                Pump(350);
+                Check(controller.Level(target) == level, $"repaint fixture at {level}%");
+                List<double> delays = [];
+                int badFirst = 0;
+                for (int i = 0; i < 32; i++)
+                {
+                    int gray = i % 2 == 0 ? 64 : 128;
+                    int expected = (int)Math.Round(gray * level / 100d);
+                    double delay = -1;
+                    var watch = Stopwatch.StartNew();
+                    SendMessage(target.Hwnd, 0x8005, gray, 0);
+                    var reader = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        WaitForComposition();
+                        bool first = true;
+                        while (watch.ElapsedMilliseconds < 500)
+                        {
+                            int actual = ReadStripe(dst, point);
+                            if (actual >= 0 && Math.Abs(actual - expected) <= 4)
+                            {
+                                delay = watch.Elapsed.TotalMilliseconds;
+                                return;
+                            }
+                            if (first) badFirst++;
+                            first = false;
+                            WaitForComposition();
+                        }
+                    });
+                    SpinUntil(() => reader.IsCompleted, "repaint reader");
+                    reader.GetAwaiter().GetResult();
+                    if (delay < 0) { missed++; break; }
+                    delays.Add(delay);
+                    Pump(15);
+                }
+                Console.WriteLine($"REDRAW {level}% correct={delays.Count}/32 first-not-ready={badFirst}");
+                if (delays.Count > 0) Report($"source change to sampled color at {level}%", delays);
+            }
+            Check(missed == 0, "every source change reached the expected level");
+        }
+        finally { graphics.ReleaseHdc(dst); }
+    }
+
+    private static int ReadStripe(nint dst, Point point)
+    {
+        nint src = GetDC(0);
+        try
+        {
+            if (!BitBlt(dst, 0, 0, 18, 1, src, point.X, point.Y, 0x40cc0020))
+                throw new InvalidOperationException("Pixel unavailable");
+            if ((GetPixel(dst, 9, 0) & 255) > 5 || (GetPixel(dst, 17, 0) & 255) < 110) return -1;
+            return (int)(GetPixel(dst, 0, 0) & 255);
+        }
+        finally { ReleaseDC(0, src); }
+    }
+
     // A test-only opt-out on the synthetic fixture, just like Capture().
     // Sample one scanline on a separate thread so reading it never stalls the UI
     // dispatcher. The production capture exclusion is tested in RestoreTrials.
@@ -94,18 +165,7 @@ internal static partial class Program
         using var image = new System.Drawing.Bitmap(18, 1);
         using var graphics = System.Drawing.Graphics.FromImage(image);
         nint dst = graphics.GetHdc();
-        int Pixel()
-        {
-            nint src = GetDC(0);
-            try
-            {
-                if (!BitBlt(dst, 0, 0, 18, 1, src, point.X, point.Y, 0x40cc0020))
-                    throw new InvalidOperationException("Pixel unavailable");
-                if ((GetPixel(dst, 9, 0) & 255) > 5 || (GetPixel(dst, 17, 0) & 255) < 110) return -1;
-                return (int)(GetPixel(dst, 0, 0) & 255);
-            }
-            finally { ReleaseDC(0, src); }
-        }
+        int Pixel() => ReadStripe(dst, point);
         try
         {
             Pump(150);

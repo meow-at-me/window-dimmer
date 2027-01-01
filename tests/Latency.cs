@@ -86,6 +86,7 @@ internal static partial class Program
             var p = new Point(frame.Left + 40, frame.Top + 40);
             Check(WindowFromPoint(p) == target.Hwnd, "latency sample unobstructed");
             if (args.Contains("--restore")) { RestoreTrials(controller, target, args.Contains("--full") ? 500 : 50); return; }
+            if (args.Contains("--redraw")) { ProbeRedraw(target, p); return; }
             if (args.Contains("--probe")) { ProbeRestore(target, p, args.Contains("--strict")); return; }
             if (args.Contains("--stress")) { Stress(controller, target, p); return; }
             var watch = new Stopwatch();

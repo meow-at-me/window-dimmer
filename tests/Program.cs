@@ -95,7 +95,8 @@ internal static partial class Program
             if (args.Contains("--power")) { Power(); return 0; }
             if (args.Contains("--multi")) { MultiBoost(); return 0; }
             if (args.Contains("--soak")) { Soak(args.Contains("--boost")); return 0; }
-            if (args.Contains("--latency") || args.Contains("--restore") || args.Contains("--probe") || args.Contains("--stress"))
+            if (args.Contains("--latency") || args.Contains("--restore") || args.Contains("--probe") ||
+                args.Contains("--redraw") || args.Contains("--stress"))
             {
                 Latency(!args.Contains("--cold"), args);
                 return 0;

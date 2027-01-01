@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, trace]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, trace, tuning]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -181,6 +181,11 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Engines.ps1
+      - name: Check resize, source binding and periodic repaint policies
+        if: inputs.suite == 'tuning'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Compare-Engines.ps1 -Tuning
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:

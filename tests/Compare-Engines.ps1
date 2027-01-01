@@ -1,7 +1,9 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
+param([switch] $Tuning)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
+if ($Tuning) { $variants = 'control','sized','reverse','slow','automatic' }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
@@ -26,6 +28,33 @@ function New-RendererBuild([string] $variant) {
             $text.Replace('_last = frame;', 'if (!visible) _lightness?.Present(); _last = frame;')
         }
         if ($new -eq $text) { throw 'Unexpected Shade API' }
+        Set-Content $file $new
+    }
+    if ($variant -in 'sized','reverse','slow','automatic') {
+        $file = "$base/src/Lightness.cs"
+        $old = (Get-Content $file -Raw).Replace("`r`n", "`n")
+        $new = switch ($variant) {
+            'sized' {
+                # Keep the dimensions only. Always unbind the old source on reset.
+                $old.Replace(@'
+        _frame = default;
+        return SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate) &&
+            MagSetWindowSource(_control, new Rect(-32000, -32000, -31999, -31999));
+'@, @'
+        _frame = new Rect(-32000, -32000, -32000 + Math.Max(1, _frame.Width), -32000 + Math.Max(1, _frame.Height));
+        return MagSetWindowSource(_control, _frame);
+'@)
+            }
+            'reverse' {
+                $line = '            if (!MagSetWindowSource(_control, frame)) return false;'
+                $size = '            if ((_frame.Width != frame.Width'
+                $old.Replace($line, '').Replace($size, "$line`n$size")
+            }
+            'slow' { $old.Replace('TimeSpan.FromMilliseconds(33)', 'TimeSpan.FromMilliseconds(66)') }
+            # Keep the same enabled/disabled transitions but suppress periodic paints in this trial.
+            'automatic' { $old.Replace('TimeSpan.FromMilliseconds(33)', 'TimeSpan.FromHours(1)') }
+        }
+        if (!$new -or $new -eq $old) { throw 'Unexpected Lightness API' }
         Set-Content $file $new
     }
     dotnet build "$base/tests" -c Release -v:q
@@ -56,7 +85,9 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($pass -eq 1) { '--probe --strict','--restore','--capture --text','--focus','--latency' }
+        $tests = if ($Tuning -and $pass -eq 1) { '--redraw','--latency','--capture --text','--power' }
+                 elseif ($Tuning) { '--latency','--redraw','--probe --strict' }
+                 elseif ($pass -eq 1) { '--probe --strict','--restore','--capture --text','--focus','--latency' }
                  else { '--probe --strict','--restore' }
         foreach ($test in $tests) {
             try { Invoke-RendererTrial $name $pass $test }
