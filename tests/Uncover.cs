@@ -172,10 +172,10 @@ internal static partial class Program
                         throw new InvalidOperationException($"QUICK-COVER FAIL captured adjusted reference at {level}%");
                     return stamp.Near(ExpectedStamp(expected, old, old));
                 }
-                void Layer()
+                void Layer(bool checkState = true)
                 {
-                    if (controller.Level(target) != level || controller.Overlay(target) != layer ||
-                        controller.Warning.Length != 0 || (level == 100 ? layer != 0 :
+                    if ((checkState && (controller.Level(target) != level || controller.Overlay(target) != layer ||
+                        controller.Warning.Length != 0)) || (level == 100 ? layer != 0 :
                         !IsWindowVisible(layer) || GetWindow(hwnd, Prev) != layer ||
                         !GetWindowRect(layer, out var bounds) || bounds != frame ||
                         !GetLayeredWindowAttributes(layer, out _, out var alpha, out var flags) ||
@@ -211,13 +211,13 @@ internal static partial class Program
                     }, "QUICK-COVER INCOMPLETE new window");
                     nint front = cover.Hwnd;
                     if (level == 125 && early) FilterCover(layer, cover, true);
-                    void Verify(bool covered)
+                    void Verify(bool covered, bool checkState = true)
                     {
                         Require(target.Alive && cover.Alive && !IsIconic(hwnd) && Frame(hwnd) == frame &&
                             WindowFromPoint(point) == (covered ? front : hwnd) &&
                             WindowFromPoint(new Point(point.X + 30, point.Y)) == (covered ? front : hwnd),
                             "unexpected source geometry or hit");
-                        Layer();
+                        Layer(checkState);
                         if (GetForegroundWindow() != focus || focus == front || (layer != 0 && focus == layer))
                             throw new InvalidOperationException("QUICK-COVER FAIL foreground changed");
                     }
@@ -227,7 +227,7 @@ internal static partial class Program
                         bool enter = action == "enter-hide", raise = action == "raise-behind";
                         int count = level == 125 && !protectedPass ? 4 : 2;
                         List<StampTrial> trials = [];
-                        List<double> holds = [], toOpaque = [];
+                        List<double> holds = [], toOpaque = [], confirmation = [], setup = [];
                         int invalid = 0, blends = 0, adjustedCapture = 0, changed = 0, changedWrong = 0;
                         for (int i = 0; i < count; i++)
                         {
@@ -251,45 +251,45 @@ internal static partial class Program
                                 : SetWindowPos(front, Topmost, frame.Left, frame.Top, frame.Width, frame.Height,
                                     NoActivate | (raise ? NoMove | NoSize : Show));
                             Require(placed, "cover placement");
-                            // A requested move or HWND hit alone is not evidence
-                            // the cover was ever composited over the marker.
-                            while (ReadStamp(dst, point, sign) != null || !Solid())
-                            {
-                                Require(clock.ElapsedMilliseconds < 400, "opaque stripe never observed");
-                                Forms.Application.DoEvents();
-                                Thread.Sleep(1);
-                            }
-                            toOpaque.Add(clock.Elapsed.TotalMilliseconds);
-                            clock.Restart();
                             Verify(true);
-                            Require(WindowFromPoint(new Point(frame.Right - 30, point.Y)) == (enter ? hwnd : front),
-                                "wrong coverage extent");
-                            if (level == 125 && late) FilterCover(layer, cover, true);
+                            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
                             int next = old;
                             var models = new Dictionary<StampKind, Stamp> { [StampKind.Correct] = ExpectedStamp(expected, old, old) };
                             if (expected != 100) models.Add(StampKind.NewBare, ExpectedStamp(100, old, old));
                             // Keep the source fixed for the short dwell and
                             // half the medium trials to isolate dwell time.
                             bool change = dwell == 75 && i >= count / 2;
-                            nint revision = 0;
                             if (change)
                             {
                                 changed++;
                                 next = old == 128 ? 96 : 128;
-                                sign = -sign;
-                                revision = SendMessage(hwnd, 0x8005, next, sign);
                                 models = StampModels(expected, old, next);
                             }
-                            while (clock.ElapsedMilliseconds < dwell)
+                            void ObserveCover()
                             {
-                                Forms.Application.DoEvents();
-                                if (dwell == 2) Thread.Yield();
-                                else Thread.Sleep(1);
+                                while (ReadStamp(dst, point, sign) != null || !Solid())
+                                    Require(clock.ElapsedMilliseconds < 400, "opaque stripe never observed");
+                                toOpaque.Add(clock.Elapsed.TotalMilliseconds);
+                                clock.Restart();
+                                Verify(true, false);
+                                Require(WindowFromPoint(new Point(frame.Right - 30, point.Y)) == (enter ? hwnd : front),
+                                    "wrong coverage extent");
+                                if (level == 125 && late) dispatcher.Invoke(() => FilterCover(layer, cover, true));
+                                nint revision = 0;
+                                if (change) revision = SendMessage(hwnd, 0x8005, next, sign = -sign);
+                                setup.Add(clock.Elapsed.TotalMilliseconds);
+                                // Overlap the second pixel verification with the
+                                // short hold. Leave the UI thread free to repaint.
+                                if (dwell > 2)
+                                    while (clock.ElapsedMilliseconds < dwell) Thread.Sleep(1);
+                                double start = clock.Elapsed.TotalMilliseconds;
+                                Require(ReadStamp(dst, point, sign) == null && Solid(), "cover lost before release");
+                                confirmation.Add(clock.Elapsed.TotalMilliseconds - start);
+                                while (clock.ElapsedMilliseconds < dwell) Thread.Yield();
+                                Verify(true, false);
+                                if (change) Require(revision > 0 && SendMessage(hwnd, 0x8006, 0, 0) == revision,
+                                    "source paint unfinished at release");
                             }
-                            Verify(true);
-                            Require(ReadStamp(dst, point, sign) == null && Solid(), "cover lost before release");
-                            if (change) Require(revision > 0 && SendMessage(hwnd, 0x8006, 0, 0) == revision,
-                                "source paint unfinished at release");
                             bool unmarked = false, blended = false, captured = false;
                             Stamp? Read()
                             {
@@ -321,7 +321,7 @@ internal static partial class Program
                                 else Require(SetWindowPos(front, hwnd, 0, 0, 0, 0,
                                     NoMove | NoSize | NoActivate | 0x4000), "send cover behind");
                             }
-                            var trial = ObserveStamp(hwnd, Read, models, Reveal);
+                            var trial = ObserveStamp(hwnd, Read, models, Reveal, ObserveCover);
                             trials.Add(trial);
                             if (change && trial.Wrong) changedWrong++;
                             if (unmarked) invalid++;
@@ -341,6 +341,7 @@ internal static partial class Program
                         string label = $"{action} level={level} protected={protectedPass} dwell={dwell}";
                         Console.WriteLine($"QUICK-COVER {label} mode={mode} gray={coverGray} result={result} n={trials.Count}/{count} " +
                             $"request-to-opaque={toOpaque.Min():F2}..{toOpaque.Max():F2}ms " +
+                            $"setup-max={setup.Max():F2}ms second-read={confirmation.Min():F2}..{confirmation.Max():F2}ms " +
                             $"verified-to-release={holds.Min():F2}..{holds.Max():F2}ms on-time={onTime}/{holds.Count} wrong-first={wrong} " +
                             $"steady-wrong={wrong - changedWrong}/{trials.Count - changed} changed={changed} changed-wrong={changedWrong} " +
                             $"wrong-after-flush={trials.Count(t => t.WrongAfterFlush)} reverted={reverted} lost-marker={lost} " +

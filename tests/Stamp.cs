@@ -89,7 +89,7 @@ internal static partial class Program
     }
 
     private static StampTrial ObserveStamp(nint hwnd, Func<Stamp?> read, Dictionary<StampKind, Stamp> models,
-        Action? trigger = null)
+        Action? trigger = null, Action? prepareOnReader = null)
     {
         var trial = new StampTrial();
         var expected = models[StampKind.Correct];
@@ -143,7 +143,7 @@ internal static partial class Program
                 WaitForComposition();
             }
             boundary?.GetAwaiter().GetResult();
-        }, trigger);
+        }, trigger, prepareOnReader);
         return trial;
     }
 

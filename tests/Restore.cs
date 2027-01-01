@@ -230,8 +230,24 @@ internal static partial class Program
          96, 128, 64, 112, 80, 128, 96, 64, 128, 80,
          112, 64, 96, 128, 80, 112, 64, 128, 80, 128];
 
-    private static void ReadOnRestore(nint hwnd, Action<Stopwatch> observe, Action? trigger = null)
+    private static void ReadOnRestore(nint hwnd, Action<Stopwatch> observe, Action? trigger = null,
+        Action? prepareOnReader = null)
     {
+        if (prepareOnReader != null)
+        {
+            // One worker owns the pixel DC across both sides of a short reveal.
+            // Native requests target the two external fixtures only.
+            var timed = Task.Run(() =>
+            {
+                prepareOnReader();
+                var timer = Stopwatch.StartNew();
+                trigger!();
+                observe(timer);
+            });
+            SpinUntil(() => timed.IsCompleted, "observing timed reveal");
+            timed.GetAwaiter().GetResult();
+            return;
+        }
         using var ready = new ManualResetEventSlim();
         using var start = new ManualResetEventSlim();
         var watch = new Stopwatch();
