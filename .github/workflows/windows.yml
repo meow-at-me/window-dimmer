@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -267,6 +267,17 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Engines.ps1 -Reapply
+      - name: Exercise the real panel bridge with repeated slider keys
+        if: inputs.suite == 'keys'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: |
+          Copy-Item experiments/qa/PanelKeys.cs tests
+          $entry = 'if (args.Contains("--latency-target"))'
+          $code = Get-Content tests/Program.cs -Raw
+          if (!$code.Contains($entry)) { throw 'Test entry point changed' }
+          $code.Replace($entry, 'if (args.Contains("--panel-keys")) { PanelKeys(); return 0; } ' + $entry) | Set-Content tests/Program.cs
+          dotnet run --project tests -c Release -- --panel-keys
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:
