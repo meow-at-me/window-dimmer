@@ -2,7 +2,7 @@
 using namespace System.Windows.Automation
 using namespace System.Windows.Forms
 using namespace System.Diagnostics
-param([ValidateSet('previous','release')][string[]]$Builds = @('previous','release'))
+param([ValidateSet('previous','release')][string[]]$Builds = @('previous','release'), [switch]$DuringLoad)
 
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
@@ -44,10 +44,10 @@ public static class PanelMemoryProbe {
         if (!Owned(fixture, Environment.ProcessId) || GetForegroundWindow() != fixture)
             throw new InvalidOperationException("Fixture changed or lost focus.");
     }
-    public static void Step(int pid, IntPtr fixture, int level) {
+    public static void Step(int pid, IntPtr fixture, int direction) {
         // Exercise Shortcuts.OnHotKey on this app only. No system-wide key injection.
         IntPtr listener = FindWindowEx((IntPtr)(-3), IntPtr.Zero, null, "WindowDimmer.Input");
-        int index = level > 100 ? 0 : 1;
+        int index = direction > 0 ? 0 : 1;
         RequireForeground(fixture);
         if (!Owned(listener, pid) ||
             !PostMessage(listener, 0x0312, (IntPtr)(0x4d00 + index), (IntPtr)(((0x21 + index) << 16) | 3)))
@@ -106,9 +106,39 @@ function Measure-Pair([string]$phase, [bool]$visible) {
     Write-Host $sample
 }
 
+function Measure-LoadingInput([Stopwatch]$clock) {
+    # Wait before attaching UI Automation. In the meantime, adjust the
+    # already brightened editor without activating the new panel.
+    $fixture = $forms[1].Handle
+    $samples = @()
+    for ($i = 0; $i -lt 40; $i++) {
+        $due = 80 + 250 * $i
+        while ($clock.ElapsedMilliseconds -lt $due) { Wait-Fixture 10 }
+        $up = ($i % 2) -eq 0
+        $expected = if ($up) { 130 } else { 125 }
+        $start = $clock.ElapsedMilliseconds
+        $step = [Stopwatch]::StartNew()
+        [PanelMemoryProbe]::Step($app.Id, $fixture, $(if ($up) { 1 } else { -1 }))
+        do {
+            [Application]::DoEvents()
+            [PanelMemoryProbe]::RequireForeground($fixture)
+            if ([PanelMemoryProbe]::Adjusted($app.Id, $fixture, $expected)) { break }
+            if ($step.Elapsed.TotalSeconds -gt 5) { throw "Missing active level $expected during startup" }
+            [Threading.Thread]::Sleep(1)
+        } while ($true)
+        $samples += $step.ElapsedMilliseconds
+        Write-Host "FIRST-STEP start_ms=$start applied_ms=$($samples[-1]) level=$expected"
+    }
+    $sorted = @($samples | Sort-Object)
+    Write-Host "FIRST-INPUT n=$($samples.Count) first=$($samples[0]) p50=$($sorted[19]) p95=$($sorted[37]) max=$($sorted[39])"
+    while ($clock.ElapsedMilliseconds -lt 12000) { Wait-Fixture 20 }
+}
+
 function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
     $clock = [Stopwatch]::StartNew()
     if (!$signal.Set()) { throw 'Activation failed' }
+    $late = $DuringLoad -and $phase -eq 'first'
+    if ($late) { Measure-LoadingInput $clock }
     $panel = Wait-Probe 'both visible and enabled WebView2 sliders at 50% and 125%' {
         $h = [PanelMemoryProbe]::Panel($app.Id)
         if ($h -eq [IntPtr]::Zero) { return }
@@ -126,7 +156,8 @@ function Open-Pair([string]$phase, [long]$hiddenMs = 0) {
         if ($found.Count -eq 2) { return $h }
     }
     $clock.Stop()
-    Write-Host "PAIR build=$build phase=$phase hidden_ms=$hiddenMs interactive_ms=$($clock.ElapsedMilliseconds)"
+    if ($late) { Write-Host "PAIR first observed after deferred UI Automation" }
+    else { Write-Host "PAIR build=$build phase=$phase hidden_ms=$hiddenMs interactive_ms=$($clock.ElapsedMilliseconds)" }
     Wait-Fixture 1000
     Measure-Pair $phase $true
     return $panel
@@ -181,7 +212,7 @@ try {
                 $next = 100
                 while ($next -ne $form.Tag) {
                     $next += $delta
-                    [PanelMemoryProbe]::Step($app.Id, $fixture, $next)
+                    [PanelMemoryProbe]::Step($app.Id, $fixture, $delta)
                     $null = Wait-Probe "$($form.Text) at $next%" {
                         if ($form.Handle -ne $fixture) { throw 'Fixture HWND changed' }
                         [PanelMemoryProbe]::RequireForeground($fixture)
