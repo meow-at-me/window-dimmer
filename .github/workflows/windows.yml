@@ -64,6 +64,8 @@ jobs:
             $env:DIMMER_COVER = $cover
             dotnet $app --uncover --strict
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            dotnet $app --uncover --quick-cover --strict
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Build portable and installer packages
         run: |
