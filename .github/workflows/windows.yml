@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -128,7 +128,7 @@ jobs:
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
-           || contains(fromJSON('["uncover","keyed","filter","paint"]'), inputs.suite) && '["black","gray"]'
+           || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
@@ -294,6 +294,12 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_COVER: ${{ matrix.mode }}
         run: .\tests\Compare-Engines.ps1 -Paint
+      - name: Discover overlapping windows and compare against unfiltered magnification
+        if: inputs.suite == 'dynamic' || inputs.suite == 'quick'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_COVER: ${{ matrix.mode }}
+        run: .\tests\Compare-Engines.ps1 -Dynamic ${{ inputs.suite == 'quick' && '-QuickCover' || '' }}
       - name: Exclude only the synthetic foreground window from magnification
         if: inputs.suite == 'filter'
         env:

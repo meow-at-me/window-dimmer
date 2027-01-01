@@ -1,6 +1,6 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
-      [switch] $Keyed, [switch] $Paint, [switch] $Present)
+      [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -14,6 +14,11 @@ if ($Keyed) { $variants = 'control','keyed' }
 if ($Paint) {
     . ./experiments/graphics/paint/Trace.ps1
     $variants = 'painted','clipped','noerase','dormant'
+}
+if ($Dynamic) {
+    . ./experiments/graphics/filter/Dynamic.ps1
+    $variants = 'control','dynamic','prefilter'
+    if ($QuickCover) { $variants += 'known' }
 }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $incomplete = [Collections.Generic.List[string]]::new()
@@ -118,6 +123,7 @@ function New-RendererBuild([string] $variant) {
         Set-Content $file $new
     }
     if ($Paint) { Set-PaintProbe -Base $base -Variant $variant }
+    if ($variant -in 'dynamic','prefilter') { Set-DynamicFilter -Base $base -Variant $variant }
     dotnet build "$base/tests" -c Release -v:q
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     $built[$variant] = "$base/tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll"
@@ -140,7 +146,13 @@ function Invoke-RendererTrial($name, $pass, $test) {
         # A full set of negative observations is a valid comparison. A failed
         # calibration, exception or missing group is an incomplete experiment.
         $verdict = switch -Wildcard ($test) {
-            '--uncover*' {
+            '--uncover --quick-cover*' {
+                if (@($lines -match '^QUICK-COVER SUMMARY groups=30/30 failed=(True|False) incomplete=False$').Count -ne 1) {
+                    throw 'Missing quick cover trials'
+                }
+                'no quick cover errors or capture leaks'
+            }
+            '--uncover --strict' {
                 if (@($lines -match '^UNCOVER .* n=10/10 ').Count -ne 9 -or
                     @($lines -match '^UNCOVER .* n=2/2 ').Count -ne 6) { throw 'Missing uncover trials' }
                 'no incorrect first colors, lost markers or regressions on uncover'
@@ -177,7 +189,12 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($Paint) { '--uncover --strict','--capture --text' }
+        $tests = if ($QuickCover) {
+                    $option = if ($name -eq 'known') { ' --filter' } else { '' }
+                    "--uncover --quick-cover --strict$option"
+                 }
+                 elseif ($Dynamic) { '--uncover --strict','--capture --text','--probe --stamp --strict','--power' }
+                 elseif ($Paint) { '--uncover --strict','--capture --text' }
                  elseif ($Keyed) { '--uncover --strict','--capture --text','--probe --stamp --strict' }
                  elseif ($Reapply) {
                     $option = if ($name -eq 'bounded') { ' --bounded' } else { '' }
