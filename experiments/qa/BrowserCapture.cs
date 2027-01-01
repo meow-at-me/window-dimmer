@@ -44,15 +44,13 @@ internal static partial class Program
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
-    private struct CaptureKey
+    private struct CaptureClick
     {
-        [FieldOffset(0)] public uint Type;
-        [FieldOffset(8)] public ushort Key;
-        [FieldOffset(12)] public uint Flags;
+        [FieldOffset(20)] public uint MouseFlags;
     }
 
     [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
-    private static extern uint StartCaptureClick(uint count, [In] CaptureKey[] keys, int size);
+    private static extern uint StartCaptureClick(uint count, [In] CaptureClick[] clicks, int size);
     [DllImport("user32.dll", EntryPoint = "FindWindowExW", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern nint CaptureChild(nint parent, nint after, string name, string? caption);
 
@@ -186,11 +184,16 @@ internal static partial class Program
             }
             // Activate only our freshly loaded local page's focused button. No
             // clicks or keystrokes are sent to a browser picker or permission UI.
-            if (!Wait(() => Read(host) is ["ready", ..] && GetForegroundWindow() == host, 6000) ||
-                !Uncovered() || Read(host) is not ["ready", ..] || GetForegroundWindow() != host)
+            if (!Wait(() => Read(host) is ["ready" or "hover", ..] && GetForegroundWindow() == host, 6000) ||
+                !Uncovered())
                 throw new CaptureUnavailable("focused local button or unobstructed markers unavailable");
-            if (StartCaptureClick(2, [new() { Type = 1, Key = 0x0D }, new() { Type = 1, Key = 0x0D, Flags = 2 }],
-                Marshal.SizeOf<CaptureKey>()) != 2) throw new CaptureUnavailable("button activation unavailable");
+            Forms.Cursor.Position = new System.Drawing.Point(x + width / 2, y + height / 2);
+            if (!Wait(() => Read(host) is ["hover", ..], 3000) ||
+                !Uncovered() || !GetCursorPos(out var p) || GetAncestor(WindowFromPoint(p), 2) != host ||
+                GetForegroundWindow() != host || Read(host) is not ["hover", ..])
+                throw new CaptureUnavailable("pointer did not reach the synthetic test button");
+            if (StartCaptureClick(2, [new() { MouseFlags = 2 }, new() { MouseFlags = 4 }],
+                Marshal.SizeOf<CaptureClick>()) != 2) throw new CaptureUnavailable("button activation unavailable");
 
             int referenceA = 0, referenceB = 0;
             void Observe(int level, int sequence)
@@ -263,7 +266,8 @@ internal static partial class Program
         string nonce = Guid.NewGuid().ToString("N");
         return $$$"""
             <!doctype html><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{{nonce}}}'; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{{nonce}}}'; style-src 'nonce-{{{nonce}}}'; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+            <style nonce="{{{nonce}}}">button {position:fixed; inset:0; width:100%; height:100%}</style>
             <title>{{{token}}}|loading|</title>
             <button autofocus>Check synthetic markers</button>
             <script nonce="{{{nonce}}}">
@@ -280,9 +284,12 @@ internal static partial class Program
             function ready() {
               if (started) return
               button.focus()
-              report(document.hasFocus() && document.activeElement === button ? 'ready' : 'loading')
+              const focused = document.hasFocus() && document.activeElement === button
+              report(focused ? (button.matches(':hover') ? 'hover' : 'ready') : 'loading')
             }
             addEventListener('focus', ready)
+            button.addEventListener('pointermove', ready)
+            button.addEventListener('pointerleave', () => {if (!started) report('ready')})
             addEventListener('pagehide', () => stop())
             ready()
             button.addEventListener('click', async event => {
