@@ -127,6 +127,7 @@ RestoreTrace.Event(hwnd, type, time, id == 0 && child == 0);
             'RefreshOne(_pendingTarget, false);' = 'RefreshOne(_pendingTarget, false, "render.one");'
             'internal void Refresh(bool checkClip = true)' = 'internal void Refresh(bool checkClip = true, string origin = "sync")'
             'RefreshOne(target, checkClip);' = 'RefreshOne(target, checkClip, origin);'
+            'RefreshOne(target, true);' = 'RefreshOne(target, true, "retry");'
             'private void RefreshOne(Target target, bool checkClip)' = 'private void RefreshOne(Target target, bool checkClip, string origin, uint kind = 0)'
             'if (!_shades.TryGetValue(target, out var shade)) return;' = @'
 int slot = RestoreTrace.Add(target.Hwnd, origin, kind);

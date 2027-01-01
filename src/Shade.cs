@@ -21,6 +21,7 @@ internal sealed class Shade : IDisposable
     private readonly Target _identity;
     public nint Handle { get; private set; }
     public bool Alive => Handle != 0 && _identity.Alive;
+    internal bool AwaitingLocation { get; private set; }
     public int Level { get; private set; } = 100;
 
     private static nint WndProc(nint hwnd, uint message, nint w, nint l) => message switch
@@ -69,6 +70,7 @@ internal sealed class Shade : IDisposable
 
     public void Hide()
     {
+        AwaitingLocation = false;
         _lightness?.Stop();
         if (IsWindowVisible(Handle)) ShowWindow(Handle, 0);
     }
@@ -81,8 +83,20 @@ internal sealed class Shade : IDisposable
             SetWindowPos(Handle, NotTopmost, 0, 0, 1, 1, Passive);
     }
 
+    // A reorder can precede a restored window's actual position. Avoid
+    // rebinding the magnifier to a transient rectangle in that narrow gap.
+    internal bool WaitForLocation(nint target)
+    {
+        if (_lightness == null || _last == default || IsWindowVisible(Handle) ||
+            !IsWindowVisible(target) || IsIconic(target) || Cloaked(target) || Frame(target) == _last)
+            return false;
+        AwaitingLocation = true;
+        return true;
+    }
+
     public void Follow(nint target, bool paused, bool checkClip = true)
     {
+        AwaitingLocation = false;
         if (paused || !IsWindowVisible(target) || IsIconic(target) || Cloaked(target))
         {
             Hide();

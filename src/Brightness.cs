@@ -14,6 +14,7 @@ internal sealed class Brightness : IDisposable
     private readonly Func<nint, bool> _exclude;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly DispatcherTimer _repair;
+    private DispatcherTimer? _retry;
     private readonly EventProc _callback;
     private readonly List<nint> _hooks = new();
     private bool _pending;
@@ -212,7 +213,28 @@ internal sealed class Brightness : IDisposable
         // The event stream and the repair timer share a stable snapshot.
         // A callback can drop a window while the loop is still running.
         foreach (var target in _tracked ??= [.. _shades.Keys])
+        {
+            // Only global event sweeps may defer. Direct target events,
+            // user input, resume and periodic repairs still apply immediately.
+            if (!checkClip && !Paused && _shades.TryGetValue(target, out var layer) &&
+                target.Alive && layer.Alive && layer.WaitForLocation(target.Hwnd))
+            {
+                if (_retry == null)
+                    _retry = new DispatcherTimer(TimeSpan.FromMilliseconds(1), DispatcherPriority.Render, RetryRestore, _dispatcher);
+                else if (!_retry.IsEnabled) _retry.Start();
+                continue;
+            }
             RefreshOne(target, checkClip);
+        }
+    }
+
+    private void RetryRestore(object? sender, EventArgs e)
+    {
+        _retry!.Stop();
+        if (Paused) return;
+        foreach (var target in _tracked ??= [.. _shades.Keys])
+            if (_shades.TryGetValue(target, out var layer) && layer.AwaitingLocation)
+                RefreshOne(target, true);
     }
 
     private void RefreshOne(Target target, bool checkClip)
@@ -242,6 +264,7 @@ internal sealed class Brightness : IDisposable
 
     private void StopTracking()
     {
+        _retry?.Stop();
         _repair.Stop();
         foreach (nint hook in _hooks) UnhookWinEvent(hook);
         _hooks.Clear();
