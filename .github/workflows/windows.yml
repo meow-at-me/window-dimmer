@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -130,6 +130,7 @@ jobs:
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'typing' && '["default","unbound-ctrl"]'
            || inputs.suite == 'trayfocus' && '["control","fixed"]'
+           || inputs.suite == 'workerqa' && '["ordering","cost"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
            || inputs.suite == 'pair' && '["forward","reverse"]'
@@ -238,6 +239,30 @@ jobs:
           .\build.ps1 -UseBuiltPanel -SkipInstaller
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Invoke-TrayFocusTrial -Base $env:GITHUB_WORKSPACE -Variant $env:DIMMER_VARIANT
+      - name: Check worker ordering, denied capture, shutdown and allocation costs
+        if: inputs.suite == 'workerqa'
+        timeout-minutes: 7
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_VARIANT: ${{ matrix.mode }}
+        run: |
+          . .\experiments\performance\worker\Worker.ps1
+          Set-WorkerTrial -Base $env:GITHUB_WORKSPACE
+          if ($env:DIMMER_VARIANT -eq 'ordering') {
+            . .\experiments\qa\WorkerChecks.ps1
+            Set-WorkerChecks -Base $env:GITHUB_WORKSPACE
+            dotnet build tests -c Release
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Invoke-WorkerChecks -Base $env:GITHUB_WORKSPACE
+          } else {
+            Copy-Item experiments/qa/WorkerCost.cs tests/
+            $entry = 'if (args.Contains("--latency-target"))'
+            $source = Get-Content tests/Program.cs -Raw
+            if ($source.Split($entry, [StringSplitOptions]::None).Length -ne 2) { throw 'Missing worker entry' }
+            Set-Content tests/Program.cs $source.Replace($entry, 'if (args.Contains("--worker-cost")) { WorkerCost(); return 0; } ' + $entry)
+            dotnet run --project tests -c Release -- --worker-cost
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Real desktop input into a disposable text editor
         if: contains(fromJSON('["live","menu","dispatch","typing"]'), inputs.suite) || (inputs.suite == 'worker' && matrix.mode != 'worker' && matrix.mode != 'current')
         timeout-minutes: 12
