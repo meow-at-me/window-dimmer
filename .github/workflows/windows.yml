@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost, cycles]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -126,7 +126,7 @@ jobs:
       fail-fast: false
       matrix:
         mode: >-
-          ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]'
+          ${{ fromJSON((inputs.suite == 'soak' || inputs.suite == 'cycles') && '["dim","boost"]'
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'typing' && '["default","unbound-ctrl"]'
            || inputs.suite == 'trayfocus' && '["control","fixed"]'
@@ -618,6 +618,11 @@ jobs:
         run: |
           $env:DIMMER_TEST_MINUTES = '1'
           dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --soak --boost
+      - name: Rapid pauses, rechecks and adjustment cycles
+        if: inputs.suite == 'cycles'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: dotnet run --project tests -c Release --no-build -- --soak --rapid-cycles --${{ matrix.mode }}
       - name: Four-hour continuous session
         if: inputs.suite == 'soak'
         env:

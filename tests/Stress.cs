@@ -148,8 +148,13 @@ internal static partial class Program
         return selected;
     }
 
-    private static void Soak(bool boost)
+    private static void Soak(bool boost, bool rapid)
     {
+        // Equal counts exercise transitions, not hours of timer or memory pressure.
+        const int transitions = 2880;
+        if (rapid && (Environment.GetEnvironmentVariable("DIMMER_RUNNER") != "github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true"))
+            throw new InvalidOperationException("Rapid cycles require a disposable hosted runner");
         int minutes = int.TryParse(Environment.GetEnvironmentVariable("DIMMER_TEST_MINUTES"), out int requested)
             ? Math.Clamp(requested, 1, 480) : 480;
         using var p = Process.GetCurrentProcess();
@@ -177,9 +182,9 @@ internal static partial class Program
         int cycles = 0;
         long gdi = GetGuiResources(p.Handle, 0), user = GetGuiResources(p.Handle, 1);
         Resources("start");
-        while (timer.Elapsed < TimeSpan.FromMinutes(minutes))
+        while (rapid ? cycles < transitions : timer.Elapsed < TimeSpan.FromMinutes(minutes))
         {
-            DispatchFor(TimeSpan.FromSeconds(10));
+            DispatchFor(rapid ? TimeSpan.FromMilliseconds(55) : TimeSpan.FromSeconds(10));
             cycles++;
             int expected = (boost ? 125 : 50) + cycles % 2 * 5;
             controller.Set(first, expected);
@@ -188,7 +193,7 @@ internal static partial class Program
                 controller.SetPaused(true);
                 if (IsWindowVisible(initial) || IsWindowVisible(other))
                     throw new InvalidOperationException("One or both layers visible while paused");
-                DispatchFor(TimeSpan.FromSeconds(1));
+                DispatchFor(rapid ? TimeSpan.FromMilliseconds(20) : TimeSpan.FromSeconds(1));
                 controller.SetPaused(false);
             }
             if (controller.Count != 2 || !Valid(first, initial, expected) || !Valid(second, other, 75) ||
@@ -196,7 +201,7 @@ internal static partial class Program
                 throw new InvalidOperationException("Long session lost a layer or its capture exclusion");
             if (cycles == 1 || cycles % 30 == 0)
             {
-                Resources($"minute {timer.Elapsed.TotalMinutes:F1}");
+                Resources(rapid ? $"cycle {cycles}" : $"minute {timer.Elapsed.TotalMinutes:F1}");
                 if (GetGuiResources(p.Handle, 0) > gdi + 20 || GetGuiResources(p.Handle, 1) > user + 20)
                     throw new InvalidOperationException("Native resource growth");
             }
@@ -207,7 +212,10 @@ internal static partial class Program
         Check(controller.Count == 0 && !IsWindowVisible(initial) && !IsWindowVisible(other),
             "both long-session layers hidden on reset");
         Resources("endurance reset");
-        Check(timer.Elapsed.TotalMinutes >= minutes, $"{minutes} minutes, {cycles} cycles, boost={boost}");
+        if (rapid)
+            Check(cycles == transitions, $"{cycles} rapid cycles, {cycles / 6} resumes, boost={boost}, seconds={timer.Elapsed.TotalSeconds:F1}");
+        else
+            Check(timer.Elapsed.TotalMinutes >= minutes, $"{minutes} minutes, {cycles} cycles, boost={boost}");
     }
 
     private static void Stress(Brightness controller, Target target, Point point)
