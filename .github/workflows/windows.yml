@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, pair, heap, startup]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -131,6 +131,7 @@ jobs:
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
            || inputs.suite == 'pair' && '["forward","reverse"]'
+           || inputs.suite == 'startup' && '["previous","release"]'
            || inputs.suite == 'heap' && '["pair-forward","pair-reverse","input-forward","input-reverse"]'
            || contains(fromJSON('["uncover","keyed","filter","paint","dynamic","quick"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
@@ -155,7 +156,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build tests -c Release
       - uses: actions/checkout@v6
-        if: inputs.suite == 'compare' || inputs.suite == 'gpu'
+        if: inputs.suite == 'compare' || inputs.suite == 'gpu' || (inputs.suite == 'startup' && matrix.mode == 'previous')
         with:
           ref: 5a984f046a8efb1a24ebe075727e3b4ddf9c0e4a
           path: previous
@@ -358,6 +359,36 @@ jobs:
           $order = 'previous','release'
           if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
           .\experiments\qa\PanelMemory.ps1 -Builds $order
+      - name: Locate the first panel delay on a fresh desktop and a second launch
+        if: inputs.suite == 'startup'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_BUILD: ${{ matrix.mode }}
+        run: |
+          . .\experiments\qa\PanelStart.ps1
+          if ($env:DIMMER_BUILD -eq 'previous') {
+            Set-PanelTrace -Base .\previous
+            .\previous\build.ps1 -SkipInstaller
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $dir = New-Item -ItemType Directory -Path artifacts/previous -Force
+            Copy-Item previous/artifacts/release/WindowDimmer.exe $dir.FullName
+          } else {
+            Set-PanelTrace -Base $env:GITHUB_WORKSPACE
+            .\build.ps1 -UseBuiltPanel -SkipInstaller
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $file = Join-Path ([IO.Path]::GetTempPath()) 'DimmerPanel-Trace.tsv'
+          $last = ''
+          foreach ($pass in 1,2) {
+            Write-Host "STARTUP $pass"
+            .\experiments\qa\PanelMemory.ps1 -Builds $env:DIMMER_BUILD
+            $events = Import-Csv $file -Delimiter ([char]9)
+            if (!$events -or $last -eq $events[0].pid -or @($events | Where-Object stage -eq 'activate').Count -ne 3) {
+              throw 'Incomplete activation trace'
+            }
+            $last = $events[0].pid
+            foreach ($e in $events) { Write-Host "STAGE $pass $($e.open) $($e.open_ms) $($e.step_ms) $($e.stage)" }
+          }
       - name: Compare managed heap conservation on unchanged packaged builds
         if: inputs.suite == 'heap'
         env:
