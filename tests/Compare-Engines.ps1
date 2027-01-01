@@ -1,5 +1,5 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
-param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply, [switch] $Keyed)
+param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply, [switch] $Keyed, [switch] $Paint)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -9,7 +9,12 @@ if ($Observe) { $variants = 'control','pulse','single','deferred' }
 if ($Stamp) { $variants = 'control','nexttick','pulse' }
 if ($Reapply) { $variants = 'control','bounded' }
 if ($Keyed) { $variants = 'control','keyed' }
+if ($Paint) {
+    . ./experiments/graphics/paint/Trace.ps1
+    $variants = 'painted','clipped','noerase','dormant'
+}
 $bad = [Collections.Generic.HashSet[string]]::new()
+$incomplete = [Collections.Generic.List[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
     $base = "artifacts/variants/$variant"
@@ -87,6 +92,7 @@ function New-RendererBuild([string] $variant) {
         if (!$new -or $new -eq $old) { throw 'Unexpected Lightness API' }
         Set-Content $file $new
     }
+    if ($Paint) { Set-PaintProbe -Base $base -Variant $variant }
     dotnet build "$base/tests" -c Release -v:q
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     $built[$variant] = "$base/tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll"
@@ -98,12 +104,43 @@ function Invoke-RendererTrial($name, $pass, $test) {
     Write-Host "TRIAL $name $pass $test"
     $proc = Start-Process dotnet -ArgumentList "$($built[$name]) $test" -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     try {
-        $timeout = !$proc.WaitForExit(90000)
+        $limit = if ($test -like '--uncover*') { 150000 } else { 90000 }
+        $timeout = !$proc.WaitForExit($limit)
         if ($timeout) { $proc.Kill($true) }
         $proc.WaitForExit()
-        Get-Content $log, "$log.err"
-        if ($timeout) { throw '90 second timeout' }
-        if ($proc.ExitCode) { throw "Exit code $($proc.ExitCode)" }
+        $lines = @(Get-Content $log, "$log.err")
+        $lines
+        if ($timeout) { throw "Timeout after $limit ms" }
+        if (!$lines.Count -or ($lines -match '^UNVERIFIED ')) { throw 'Missing or unverified result' }
+        # A full set of negative observations is a valid comparison. A failed
+        # calibration, exception or missing group is an incomplete experiment.
+        $verdict = switch -Wildcard ($test) {
+            '--uncover*' {
+                if (@($lines -match '^UNCOVER .* n=10/10 ').Count -ne 9 -or
+                    @($lines -match '^UNCOVER .* n=2/2 ').Count -ne 6) { throw 'Missing uncover trials' }
+                'no incorrect first colors, lost markers or regressions on uncover'
+            }
+            '--probe --stamp*' {
+                if (@($lines -match '^STAMP .* n=30/30 ').Count -ne 3) { throw 'Missing stamp trials' }
+                'all first stamps correct without regression or lost markers'
+            }
+            '--probe --strict' {
+                if (@($lines -match '^PROBE .*inconclusive=0 of 30').Count -ne 4) { throw 'Missing first colors' }
+                'no early original, stale color, regression or lost marker'
+            }
+            '--reapply*' {
+                if (@($lines -match '^REAPPLY .* n=(5|10) ').Count -ne 7) { throw 'Missing reapplications' }
+                'all reapply trials correct'
+            }
+        }
+        if ($proc.ExitCode) {
+            if ($proc.ExitCode -ne 1 -or !$verdict -or
+                !($lines -match [regex]::Escape("FAILED: $verdict"))) { throw "Exit code $($proc.ExitCode)" }
+            [void] $bad.Add($name)
+            Write-Host "RESULT $name $pass $test REJECT $verdict"
+            return
+        }
+        if ($verdict -and $lines -notcontains "PASS $verdict") { throw 'No final verdict' }
         Write-Host "RESULT $name $pass $test OK"
     } finally { $proc.Dispose() }
 }
@@ -115,7 +152,8 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($Keyed) { '--uncover --strict','--capture --text','--probe --stamp --strict' }
+        $tests = if ($Paint) { '--uncover --strict','--capture --text' }
+                 elseif ($Keyed) { '--uncover --strict','--capture --text','--probe --stamp --strict' }
                  elseif ($Reapply) {
                     $option = if ($name -eq 'bounded') { ' --bounded' } else { '' }
                     "--reapply$option","--reapply --colors$option",'--latency','--capture --text','--probe --stamp --strict'
@@ -130,7 +168,11 @@ foreach ($pass in 1,2) {
                  else { '--probe --strict','--restore' }
         foreach ($test in $tests) {
             try { Invoke-RendererTrial $name $pass $test }
-            catch { Write-Host "RESULT $name $pass $test REJECT $_"; [void] $bad.Add($name) }
+            catch {
+                Write-Host "RESULT $name $pass $test INCOMPLETE $_"
+                $incomplete.Add("$name/$pass/$test")
+                [void] $bad.Add($name)
+            }
         }
     }
 }
@@ -140,4 +182,5 @@ foreach ($name in $variants) {
 }
 # Vetoes are trial results. A successful experiment job means all comparisons ran.
 if ($built.Count -ne $variants.Length) { throw 'Incomplete builds' }
+if ($incomplete.Count) { throw "Incomplete trials: $($incomplete -join ', ')" }
 exit 0

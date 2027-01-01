@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -50,9 +50,21 @@ jobs:
           dotnet run --project tests -c Release --no-build -- --focus
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project tests -c Release --no-build -- --latency
-      - name: Block a draft on any early or incorrect restore sample
+      - name: Block a draft on incorrect restore or reveal colors
         if: inputs.draft
-        run: dotnet run --project tests -c Release --no-build -- --probe --strict
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: |
+          $app = 'tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll'
+          dotnet $app --probe --strict
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet $app --probe --stamp --strict
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($cover in 'black','gray') {
+            $env:DIMMER_COVER = $cover
+            dotnet $app --uncover --strict
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Build portable and installer packages
         run: |
           .\build.ps1 -UseBuiltPanel
@@ -116,7 +128,7 @@ jobs:
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
-           || (inputs.suite == 'uncover' || inputs.suite == 'keyed' || inputs.suite == 'filter') && '["black","gray"]'
+           || contains(fromJSON('["uncover","keyed","filter","paint"]'), inputs.suite) && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
     timeout-minutes: ${{ inputs.suite == 'soak' && 275 || 30 }}
@@ -271,6 +283,12 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_COVER: ${{ matrix.mode }}
         run: .\tests\Compare-Engines.ps1 -Keyed
+      - name: Trace background erase and magnifier refresh on reveal
+        if: inputs.suite == 'paint'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_COVER: ${{ matrix.mode }}
+        run: .\tests\Compare-Engines.ps1 -Paint
       - name: Exclude only the synthetic foreground window from magnification
         if: inputs.suite == 'filter'
         env:
