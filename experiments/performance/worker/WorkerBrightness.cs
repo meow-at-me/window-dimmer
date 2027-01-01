@@ -23,25 +23,36 @@ internal interface IPanelBrightness : IDisposable
 
 internal sealed partial class Brightness
 {
-    internal Dictionary<Target, int> CopyLevels()
+    internal void CopyLevels(Dictionary<Target, int> levels)
     {
         _dispatcher.VerifyAccess();
-        var levels = new Dictionary<Target, int>(_shades.Count);
+        levels.Clear();
         foreach (var (target, shade) in _shades) levels.Add(target, shade.Level);
-        return levels;
     }
 }
 
 internal sealed class WorkerBrightness : IPanelBrightness
 {
-    private sealed record State(bool Paused, string Warning, long ErrorId, Dictionary<Target, int> Levels);
+    private sealed class State
+    {
+        internal readonly Dictionary<Target, int> Levels = new();
+        internal bool Paused;
+        internal string Warning = "";
+    }
+
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     private readonly Dispatcher _owner;
     private readonly Thread _thread;
+    private readonly Action _deliver;
     private volatile bool _stopping;
-    private State _view = new(false, "", 0, new());
-    private long _reported;
+
+    // The UI reads _view without locking. Only the UI swaps the two buffers.
+    // Never dispatch, call a subscriber or touch a window while holding _gate.
+    private readonly Lock _gate = new();
+    private State _view = new(), _next = new();
+    private bool _fresh, _pending;
+    private string? _firstError, _transition;
 
     // Accessed only on the native STA, including constructor and cleanup.
     private Brightness _engine = null!;
@@ -49,12 +60,10 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private LevelPopup? _popup;
     private Settings? _settings;
     private bool _inputPaused;
-    private State? _snapshot;
-    private bool _pending;
-    private long _errorId;
 
     internal WorkerBrightness()
     {
+        _deliver = Deliver;
         var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
         _thread = new Thread(() =>
         {
@@ -85,23 +94,26 @@ internal sealed class WorkerBrightness : IPanelBrightness
 
     // Match Shortcuts.AdjustAt so an already queued wheel step runs before a
     // subsequent slider edit, reset, pause or change of shortcut bindings.
-    private T OnOwner<T>(Func<T> work) =>
-        _owner.Invoke(work, DispatcherPriority.Normal, CancellationToken.None, Timeout);
-
-    private State Snapshot() =>
-        _snapshot ??= new(_engine.Paused, _engine.Warning, _errorId, _engine.CopyLevels());
-
     private void Commit(Action write)
     {
-        // Preserve the level acknowledged by the panel before returning to JS.
-        _view = OnOwner(() => { write(); return Snapshot(); });
+        _owner.Invoke(write, DispatcherPriority.Normal, CancellationToken.None, Timeout);
+        // Acknowledge the applied edit now. Its queued notification must not
+        // swap the old view back in or consume a pending error prematurely.
+        lock (_gate) TakeLatest();
+    }
+
+    private void TakeLatest()
+    {
+        if (!_fresh) return;
+        (_view, _next) = (_next, _view);
+        _fresh = false;
     }
 
     internal (bool Keys, bool Wheel) Configure(Settings source)
     {
         var copy = new Settings { Keys = source.Keys, Wheel = source.Wheel,
             Theme = source.Theme, ShowLevel = source.ShowLevel };
-        return OnOwner(() =>
+        return _owner.Invoke(() =>
         {
             var old = _settings;
             _settings = copy;
@@ -109,7 +121,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
             if (!copy.ShowLevel) _popup?.Dismiss();
             if (old == null) _owner.BeginInvoke(DispatcherPriority.ApplicationIdle, Prepare);
             return (_input.KeyboardReady, _input.MouseReady);
-        });
+        }, DispatcherPriority.Normal, CancellationToken.None, Timeout);
     }
 
     private void Prepare()
@@ -137,11 +149,12 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private void OnError(string message)
     {
         if (message.Length != 0) _popup?.Dismiss();
-        ++_errorId;
-        Publish();
+        Publish(message);
     }
 
-    private void Publish()
+    private void Publish() => Publish(null);
+
+    private void Publish(string? error)
     {
         if (_stopping) return;
         if (_inputPaused != _engine.Paused)
@@ -149,25 +162,45 @@ internal sealed class WorkerBrightness : IPanelBrightness
             _popup?.Dismiss();
             ApplyInput();
         }
-        // During a UI stall, invalidate once and defer the copy until the UI
-        // consumes it. Only the native dispatcher touches _pending and _snapshot.
-        _snapshot = null;
-        if (_pending) return;
-        _pending = true;
-        _ui.BeginInvoke(DispatcherPriority.Normal, Deliver);
+        lock (_gate)
+        {
+            _engine.CopyLevels(_next.Levels);
+            _next.Paused = _engine.Paused;
+            _next.Warning = _engine.Warning;
+            _fresh = true;
+            // Preserve a refusal followed by recovery even during a UI stall.
+            // Bound the history to the first event, first transition and final state.
+            if (error != null)
+            {
+                _firstError ??= error;
+                if ((_firstError.Length == 0) != (error.Length == 0)) _transition ??= error;
+            }
+            if (_pending) return;
+            _pending = true;
+        }
+        _ui.BeginInvoke(DispatcherPriority.Normal, _deliver);
     }
 
     private void Deliver()
     {
         if (_stopping) return;
-        _view = OnOwner(() => { _pending = false; return Snapshot(); });
-        // A second refusal can have the same text as an earlier dismissed error.
-        if (_reported != _view.ErrorId)
+        string? first, transition;
+        lock (_gate)
         {
-            _reported = _view.ErrorId;
-            Error?.Invoke(Warning);
+            TakeLatest();
+            _pending = false;
+            first = _firstError;
+            transition = _transition;
+            _firstError = _transition = null;
         }
-        Changed?.Invoke();
+        if (first != null)
+        {
+            string last = Warning;
+            Error?.Invoke(first);
+            if (transition != null) Error?.Invoke(transition);
+            if (last != (transition ?? first)) Error?.Invoke(last);
+        }
+        if (!_stopping) Changed?.Invoke();
     }
 
     public void Dispose()
@@ -180,9 +213,12 @@ internal sealed class WorkerBrightness : IPanelBrightness
             {
                 _engine.Changed -= Publish;
                 _engine.Error -= OnError;
-                _input.Dispose();
-                _popup?.Close();
-                _engine.Dispose();
+                try { _input.Dispose(); }
+                finally
+                {
+                    try { _popup?.Close(); }
+                    finally { _engine.Dispose(); }
+                }
             }, DispatcherPriority.Normal, CancellationToken.None, Timeout);
         }
         finally
