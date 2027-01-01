@@ -10,7 +10,7 @@ namespace WindowDimmer.Tests;
 internal static partial class Program
 {
     // Optional integration check. Only touches a local file opened with a disposable browser profile.
-    private static void Browser(string name, string executable)
+    private static void Browser(string name, string executable, string? media = null)
     {
         if (!File.Exists(executable))
         {
@@ -20,8 +20,29 @@ internal static partial class Program
 
         string marker = "DimmerTest-" + Guid.NewGuid().ToString("N");
         var folder = Directory.CreateTempSubdirectory("WindowDimmer-");
-        string page = Path.Combine(folder.FullName, "test.html");
-        File.WriteAllText(page, $"<!doctype html><title>{marker}</title><h1>Window Dimmer</h1><p>Testing {name}</p>");
+        string page = Path.Combine(folder.FullName, marker + (media == "PDF" ? ".pdf" : ".html"));
+        if (media == "PDF") WriteTestPdf(page);
+        else if (media == "video")
+            File.WriteAllText(page, $$"""
+                <!doctype html><title>Loading video</title><video autoplay muted playsinline></video>
+                <script>
+                const c = document.createElement('canvas'), v = document.querySelector('video')
+                c.width = 480; c.height = 240
+                const g = c.getContext('2d')
+                v.srcObject = c.captureStream(30)
+                let n = 0
+                setInterval(() => {
+                  g.fillStyle = '#767676'; g.fillRect(0, 0, 480, 240)
+                  g.fillStyle = '#fff'; g.font = '22px sans-serif'; g.fillText('Sample frame ' + n++, 50, 90)
+                }, 33)
+                function sample(_, frame) {
+                  if (frame.presentedFrames >= 10) document.title = '{{marker}} ' + frame.presentedFrames
+                  v.requestVideoFrameCallback(sample)
+                }
+                v.requestVideoFrameCallback(sample)
+                </script>
+                """);
+        else File.WriteAllText(page, $"<!doctype html><title>{marker}</title><h1>Window Dimmer</h1><p>Testing {name}</p>");
         var start = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
@@ -58,6 +79,7 @@ internal static partial class Program
             }
             Check(item != null, name + " test window discovered");
             var target = item!.Target;
+            if (media != null) name += " " + media;
             // Keep other desktop windows away from the hit-test point of the temporary page.
             SetWindowPos(target.Hwnd, Topmost, 160, 180, 760, 540, NoActivate);
             Pump(400);
@@ -85,6 +107,20 @@ internal static partial class Program
             Pump(400);
             CheckLayer(controller.Overlay(target), 125, name + " brightening");
             Check(PointerHitsTarget(), name + " pointer passes through brightening layer");
+            if (media == "video")
+            {
+                string Title()
+                {
+                    var title = new StringBuilder(256);
+                    GetWindowText(target.Hwnd, title, title.Capacity);
+                    return title.ToString();
+                }
+                var beforeFrame = Title();
+                Pump(650);
+                Check(beforeFrame.Contains(marker) && Title() != beforeFrame, "video continues to present frames while brightened");
+            }
+            Console.WriteLine($"TEST {name} restore");
+            RestoreTrials(controller, target, 4);
             controller.Set(target, 55);
             Pump(240);
             CheckLayer(controller.Overlay(target), 55, name + " dimming");
@@ -117,5 +153,27 @@ internal static partial class Program
             WaitForTestApp(browser);
             RemoveProfile(folder);
         }
+    }
+
+    private static void WriteTestPdf(string path)
+    {
+        const string stream = "BT /F1 16 Tf 60 700 Td (Window Dimmer reading sample 0123456789) Tj ET\n";
+        string[] objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            $"<< /Length {stream.Length} >>\nstream\n{stream}endstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+        ];
+        var pdf = new StringBuilder("%PDF-1.4\n");
+        var table = new StringBuilder("xref\n0 6\n0000000000 65535 f \n");
+        for (int i = 0; i < objects.Length; i++)
+        {
+            table.Append($"{pdf.Length:0000000000} 00000 n \n");
+            pdf.Append($"{i + 1} 0 obj\n{objects[i]}\nendobj\n");
+        }
+        int offset = pdf.Length;
+        pdf.Append(table).Append($"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n");
+        File.WriteAllText(path, pdf.ToString(), Encoding.ASCII);
     }
 }

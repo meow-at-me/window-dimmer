@@ -122,6 +122,13 @@ internal static partial class Program
                 Browser("Microsoft Edge", System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
                     @"Microsoft\Edge\Application\msedge.exe"));
             }
+            if (args.Contains("--media"))
+            {
+                string edge = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                    @"Microsoft\Edge\Application\msedge.exe");
+                Browser("Microsoft Edge", edge, "PDF");
+                Browser("Microsoft Edge", edge, "video");
+            }
             if (args.Contains("--catalog"))
             {
                 var apps = WindowCatalog.List();

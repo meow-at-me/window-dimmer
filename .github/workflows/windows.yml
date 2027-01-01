@@ -137,7 +137,7 @@ jobs:
       - name: Same harness on 0.1.2 and candidate
         if: inputs.suite == 'compare'
         run: |
-          foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stress.cs') {
+          foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stress.cs','Browsers.cs') {
             Copy-Item tests/$file previous/tests -Force
           }
           Copy-Item ui/dist previous/ui/dist -Recurse
@@ -191,7 +191,7 @@ jobs:
         if: inputs.suite == 'apps'
         run: |
           $failed = @()
-          foreach ($suite in '--browsers','--vscode','--obsidian','--office') {
+          foreach ($suite in '--browsers','--media','--vscode','--obsidian','--office') {
             dotnet run --project tests -c Release --no-build -- $suite
             if ($LASTEXITCODE) { $failed += $suite }
           }
