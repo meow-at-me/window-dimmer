@@ -77,7 +77,8 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private readonly Lock _gate = new();
     private State _view = new(), _next = new();
     private bool _fresh, _pending;
-    private string? _firstError, _transition;
+    private string? _firstError;
+    private List<string>? _laterErrors;
 
     // Accessed only on the native STA, including constructor and cleanup.
     private Brightness _engine = null!;
@@ -196,12 +197,13 @@ internal sealed class WorkerBrightness : IPanelBrightness
             _next.Paused = _engine.Paused;
             _next.Warning = _engine.Warning;
             _fresh = true;
-            // Preserve a refusal followed by recovery even during a UI stall.
-            // Bound the history to the first event, first transition and final state.
+            // Brightness emits fixed warning strings and "" for recovery. Keep
+            // each once in first-seen order even if errors alternate during a stall.
             if (error != null)
             {
-                _firstError ??= error;
-                if ((_firstError.Length == 0) != (error.Length == 0)) _transition ??= error;
+                if (_firstError == null) _firstError = error;
+                else if (error != _firstError && _laterErrors?.Contains(error) != true)
+                    (_laterErrors ??= new()).Add(error);
             }
             if (_pending) return;
             _pending = true;
@@ -212,23 +214,30 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private void Deliver()
     {
         if (_stopping) return;
-        string? first, transition;
+        string? first;
+        string final;
+        List<string>? later;
         lock (_gate)
         {
             if (!_pending) return;
             TakeLatest();
             _pending = false;
             first = _firstError;
-            transition = _transition;
-            _firstError = _transition = null;
+            later = _laterErrors;
+            final = _view.Warning;
+            _firstError = null;
+            _laterErrors = null;
         }
-        if (first != null)
-        {
-            string last = Warning;
-            Error?.Invoke(first);
-            if (transition != null) Error?.Invoke(transition);
-            if (last != (transition ?? first)) Error?.Invoke(last);
-        }
+        if (first != null) Error?.Invoke(first);
+        if (later != null)
+            foreach (string message in later)
+            {
+                if (_stopping) return;
+                Error?.Invoke(message);
+            }
+        // A warning may return after recovery. Use the snapshot from before
+        // any subscriber could reenter and change the current warning.
+        if (!_stopping && first != null && (later?[^1] ?? first) != final) Error?.Invoke(final);
         if (!_stopping) Changed?.Invoke();
     }
 
