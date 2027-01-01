@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, trace]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -164,11 +164,17 @@ jobs:
           .\build.ps1 -UseBuiltPanel -SkipInstaller
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item experiments/qa/LiveInput.cs tests
+          Copy-Item experiments/qa/ConcurrentInput.cs tests
           $entry = 'if (args.Contains("--latency-target"))'
           $code = Get-Content tests/Program.cs -Raw
           if (!$code.Contains($entry)) { throw 'Test entry point changed' }
           $code.Replace($entry, 'if (args.Contains("--live-input")) { LiveInput(); return 0; } ' + $entry) | Set-Content tests/Program.cs
           dotnet run --project tests -c Release -- --live-input
+      - name: Separate first and repeated boost costs
+        if: inputs.suite == 'trace'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Trace-Boost.ps1
       - name: Compare isolated renderers in both orders
         if: inputs.suite == 'engines'
         env:
@@ -240,7 +246,8 @@ jobs:
         if: inputs.suite == 'apps'
         run: |
           $failed = @()
-          foreach ($suite in '--browsers','--media','--vscode','--obsidian','--office') {
+          foreach ($suite in '--browsers','--media','--vscode','--media','--obsidian','--office','--media') {
+            Write-Host "APPLICATION $suite"
             dotnet run --project tests -c Release --no-build -- $suite
             if ($LASTEXITCODE) { $failed += $suite }
           }

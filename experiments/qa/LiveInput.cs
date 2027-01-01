@@ -225,6 +225,7 @@ internal static partial class Program
             Tick();
             VerifyText();
             Check(!lost && leaked == 0, $"Release EXE retained focus and {expected.Length} ordered letters/digits");
+            ConcurrentInput(app, editor, field, Tick, Send);
         }
         finally
         {
