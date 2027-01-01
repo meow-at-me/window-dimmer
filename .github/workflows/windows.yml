@@ -324,7 +324,7 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_SURFACE: ${{ matrix.mode }}
-            DIMMER_CAPTURE_INDICATOR: 'true'
+          DIMMER_CAPTURE_INDICATOR: 'true'
         run: |
           Copy-Item experiments/qa/BrowserCapture.cs tests
           $entry = 'if (args.Contains("--latency-target"))'
