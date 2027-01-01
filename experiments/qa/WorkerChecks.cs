@@ -56,13 +56,14 @@ internal static partial class Program
         List<string> errors = [];
         worker.Changed += () => { ui.VerifyAccess(); changes++; };
         worker.Error += text => { ui.VerifyAccess(); errors.Add(text); };
-        bool NativeLevel(int level)
+        bool NativeLevel(int level, Target? selected = null)
         {
             owner.VerifyAccess();
-            nint h = engine.Overlay(target);
-            if (!target.Alive || engine.Level(target) != level || engine.Count != (level == 100 ? 0 : 1)) return false;
+            var window = selected ?? target;
+            nint h = engine.Overlay(window);
+            if (!window.Alive || engine.Level(window) != level || engine.Count != (level == 100 ? 0 : 1)) return false;
             if (level == 100) return h == 0;
-            return IsWindowVisible(h) && GetWindowRect(h, out var r) && r == Frame(target.Hwnd) &&
+            return IsWindowVisible(h) && GetWindowRect(h, out var r) && r == Frame(window.Hwnd) &&
                 GetWindowDisplayAffinity(h, out var wda) && wda == ExcludeFromCapture &&
                 GetLayeredWindowAttributes(h, out _, out byte alpha, out uint flags) &&
                 (flags & 2) != 0 && alpha == Shade.Alpha(level) &&
@@ -127,7 +128,8 @@ internal static partial class Program
         Pump();
         nint popup = owner.Invoke(() => Inspect<LevelPopup>(worker, "_popup").Handle);
         string path = Path.GetTempFileName();
-        var panel = new DimmerPanel(worker, settings, () => [new WindowItem(target, "Fixture", "Target", null)], path);
+        List<WindowItem> rows = [new(target, "Fixture", "Target", null)];
+        var panel = new DimmerPanel(worker, settings, () => [.. rows], path);
         panel.SettingsChanged += () =>
         {
             var (keys, wheel) = worker.Configure(settings);
@@ -201,6 +203,55 @@ internal static partial class Program
             Until(() => errors.Count >= 3, "Missing recovery callback");
             Verify(105, "");
             Check(errors.Count == 3 && errors[^1] == "", "recovery clears the warning once");
+
+            // Brightness clears its global warning on the next successful adjustment,
+            // even on another window. Compare events without requiring an intermediate paint.
+            var work = Native.Monitor(MonitorFromPoint(point, 2)).Work;
+            using var b = new Sample(work.Right - 290, work.Bottom - 180, "Worker fixture B");
+            var other = new Target(b.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(b.Handle, out _));
+            rows.Add(new(other, "Fixture", "Other", null));
+            panel.Reload();
+            bool transitions = true;
+            foreach (bool cross in new[] { false, true })
+            {
+                worker.Reset();
+                Verify(100, "");
+                var success = cross ? other : target;
+                var original = cross ? target : other;
+                var native = new List<string>();
+                int start = errors.Count, priorDenials = owner.Invoke(() => deniedCount);
+                owner.Invoke(() => { engine.Error += native.Add; });
+                bool rejected;
+                try
+                {
+                    // No dispatcher turn between the two writes.
+                    Interlocked.Exchange(ref refuse, 1);
+                    worker.Set(target, 125);
+                    rejected = worker.Warning == refusal && Applied(100) &&
+                        owner.Invoke(() => deniedCount == priorDenials + 1 && !IsWindow(denied));
+                    worker.Set(success, 95);
+                }
+                finally { owner.Invoke(() => { engine.Error -= native.Add; }); }
+                int beforePump = errors.Count - start;
+                string pair = "[...document.querySelectorAll('[role=slider]')].map(s=>s.getAttribute('aria-valuenow')).join(',')" +
+                    $" === '{(cross ? "100,95" : "95,100")}' && !document.querySelector('[role=alert]')";
+                Until(() => Eval(pair) == "true", "two rows after capture refusal and recovery");
+                Pump(80);
+                var delivered = errors.Skip(start).ToArray();
+                transitions &= delivered.SequenceEqual(native);
+                Console.WriteLine($"WORKER WARNING success={(cross ? "B" : "A")} before-pump={beforePump} " +
+                    $"native={native.Count} ui={delivered.Length} ordered={delivered.SequenceEqual(native)}");
+                Check(rejected && native.SequenceEqual(new[] { refusal, "" }) && worker.Warning == "" &&
+                    worker.Count == 1 && worker.Level(success) == 95 && worker.Level(original) == 100 &&
+                    owner.Invoke(() => NativeLevel(95, success) && engine.Overlay(original) == 0 && engine.Warning == "") &&
+                    Eval(pair) == "true", "only the successful target keeps a protected adjustment");
+            }
+            Check(transitions, "UI observers receive refusal then recovery for both same and different targets");
+            worker.Reset();
+            rows.RemoveAt(1);
+            panel.Reload();
+            worker.Set(target, 105);
+            Verify(105, "");
             panel.Hide();
             Pump();
             Wheel(120);
