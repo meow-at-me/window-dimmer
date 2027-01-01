@@ -122,6 +122,30 @@ function Wait-Probe([string]$description, [scriptblock]$check) {
         }
         Wait-Fixture 40
     }
+    Write-Host "PROBE-MISS build=$build wait-ms=$($deadline.ElapsedMilliseconds) exited=$($app.HasExited)"
+    if (!$app.HasExited -and $description -like 'both visible*') {
+        try {
+            $h = [PanelMemoryProbe]::Panel($app.Id)
+            foreach ($form in $forms) {
+                $valid = [PanelMemoryProbe]::Adjusted($app.Id, $form.Handle, $form.Tag)
+                Write-Host "PROBE-MISS panel-visible=$($h -ne [IntPtr]::Zero) expected=$($form.Tag) layer-valid=$valid"
+            }
+            if ($h -ne [IntPtr]::Zero) {
+                $root = [AutomationElement]::FromHandle($h)
+                $retry = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Retry panel')
+                $basic = $root.FindFirst([TreeScope]::Descendants, $retry)
+                $doc = $root.FindFirst([TreeScope]::Descendants, $documentQuery)
+                $sliders = $root.FindAll([TreeScope]::Descendants, $sliderQuery)
+                Write-Host "PROBE-MISS document=$([bool]$doc) recovery=$([bool]$basic) sliders=$($sliders.Count)"
+                foreach ($slider in $sliders) {
+                    $s = $slider.Current
+                    $range = $null
+                    $value = if ($slider.TryGetCurrentPattern([RangeValuePattern]::Pattern, [ref]$range)) { $range.Current.Value }
+                    Write-Host "PROBE-MISS expected=$($levels[$s.Name]) actual=$value enabled=$($s.IsEnabled) offscreen=$($s.IsOffscreen) width=$($s.BoundingRectangle.Width)"
+                }
+            }
+        } catch { Write-Host "PROBE-MISS diagnostic failed $($_.Exception.GetType().Name)" }
+    }
     throw "Missing $description for $build"
 }
 
