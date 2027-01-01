@@ -26,12 +26,12 @@ foreach ($project in 'previous/tests','tests','tests','previous/tests') {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while (!$p.HasExited -and $clock.Elapsed.TotalSeconds -lt 100) {
             Start-Sleep -Milliseconds 580
-            $start = Get-Content -LiteralPath $log | Select-Object -Last 1
-            $marker = [regex]::Match([string]$start, '^MEASURE (\w+)$')
-            if (!$marker.Success) { continue }
-            $phase = $marker.Groups[1].Value
+            $start = Get-Content -LiteralPath $log -Tail 1
+            if ([string]::IsNullOrWhiteSpace($start)) { continue }
+            if (!$start.StartsWith('MEASURE ')) { continue }
+            $phase = $start.Substring(8).Trim()
             $rows = @(Get-CimInstance $counter -Property Name,UtilizationPercentage -ErrorAction SilentlyContinue)
-            if ((Get-Content -LiteralPath $log | Select-Object -Last 1) -ne $start) { continue }
+            if ((Get-Content -LiteralPath $log -Tail 1) -ne $start) { continue }
             if (!$data.ContainsKey($phase)) { $data[$phase] = @{ app=@(); dwm=@(); skip=2 } }
             # Exclude two samples near the transition to limit window overlap.
             if ($data[$phase].skip -gt 0) { $data[$phase].skip--; continue }
