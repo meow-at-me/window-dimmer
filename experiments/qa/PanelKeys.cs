@@ -188,6 +188,9 @@ internal static partial class Program
             Edit("life.key(0,'ArrowRight')", 105);
             Verify(100, 95, warning: true);
             Check(denied != 0 && !IsWindowVisible(denied), "rejected hidden layer was discarded");
+            panel.ShortcutStatus(true, true);
+            Verify(100, 95, warning: true);
+            Check(controller.Warning.Length > 0, "updating shortcut status retained the capture warning");
             controller.Set(target, 85);
             Verify(85, 95);
 

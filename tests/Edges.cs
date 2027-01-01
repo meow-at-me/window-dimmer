@@ -118,16 +118,26 @@ internal static partial class Program
         brightness.Refresh();
         Expect(IsWindowVisible(brightness.Overlay(t)), "return from off display");
         SetWindowRgn(a.Handle, CreateRectRgn(0, 0, 80, 100), true);
-        brightness.Refresh();
         nint shape = CreateRectRgn(0, 0, 0, 0);
         try
         {
+            brightness.Set(t, 65);
+            Expect(GetWindowRgn(brightness.Overlay(t), shape) > 1 &&
+                PtInRegion(shape, 12, 12) && !PtInRegion(shape, 120, 80), "clip a changed region on the next input before repair");
+            brightness.Refresh();
             GetWindowRgn(brightness.Overlay(t), shape);
             Expect(PtInRegion(shape, 12, 12) && !PtInRegion(shape, 120, 80), "custom shape change without resize");
             SetWindowRgn(a.Handle, CreateRectRgn(0, 0, 0, 0), true);
+            brightness.Set(t, 60);
+            Expect(!IsWindowVisible(brightness.Overlay(t)) || GetWindowRgn(brightness.Overlay(t), shape) == 1,
+                "clip an empty region on the next input before repair");
             brightness.Refresh();
             Expect(!IsWindowVisible(brightness.Overlay(t)) || GetWindowRgn(brightness.Overlay(t), shape) == 1, "empty region never darkens the desktop");
             SetWindowRgn(a.Handle, 0, true);
+            brightness.Set(t, 55);
+            Expect(IsWindowVisible(brightness.Overlay(t)) &&
+                (GetWindowRgn(brightness.Overlay(t), shape) == 0 || PtInRegion(shape, 120, 80)),
+                "restore the full region on the next input before repair");
             brightness.Refresh();
             Expect(IsWindowVisible(brightness.Overlay(t)) &&
                 (GetWindowRgn(brightness.Overlay(t), shape) == 0 || PtInRegion(shape, 120, 80)), "restore rectangular shape");
