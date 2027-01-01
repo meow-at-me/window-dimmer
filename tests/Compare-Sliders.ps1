@@ -15,14 +15,20 @@ if ($Stage -eq 'delay') {
     if (!$code.Contains($entry)) { throw 'Test entry point changed' }
     $code.Replace($entry, 'if (args.Contains("--panel-' + $Stage + '")) ' + $call + ' ' + $entry) | Set-Content tests/Program.cs
 }
+# Reconstruct the previous panel in this disposable checkout. Restore the
+# integrated sources from HEAD before exercising the version under test.
 foreach ($variant in 'control','ack') {
     Write-Host "SLIDER $Stage $variant"
-    if ($variant -eq 'ack') {
+    if ($variant -eq 'control') {
+        git apply --reverse --ignore-space-change $patch
+    } else {
         git apply --ignore-space-change $patch
-        if ($LASTEXITCODE) { throw 'Unexpected slider source' }
-        npm.cmd --prefix ui run build
-        if ($LASTEXITCODE) { throw 'UI build failed' }
+        if ($LASTEXITCODE) { throw 'Unable to restore the integrated panel' }
+        git diff --exit-code -- src/DimmerPanel.cs ui/main.tsx
     }
+    if ($LASTEXITCODE) { throw 'Unexpected slider source' }
+    npm.cmd --prefix ui run build
+    if ($LASTEXITCODE) { throw 'UI build failed' }
     if ($Stage -eq 'delay') {
         python tests/test_panel.py
         if ($LASTEXITCODE) { throw 'Original panel regression' }

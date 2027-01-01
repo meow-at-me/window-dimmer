@@ -15,8 +15,9 @@ type State = {
   windows: Item[]; paused: boolean; dark: boolean; settings: boolean; warning: string
   theme: string; wheel: string; keys: string; indicator: boolean; login: boolean; count: number
   wheelReady: boolean; keysReady: boolean
+  ack?: number
 }
-type Command = { action: string; id?: number; value?: number; option?: string }
+type Command = { action: string; id?: number; value?: number; option?: string; seq?: number }
 type Update = State | (Omit<State, "windows"> & { windows: null; levels: Record<number, number> })
 type Bridge = {
   postMessage(command: Command): void
@@ -40,9 +41,19 @@ function Tool({ label, action, children }: { label: string; action: string; chil
   </Tip>
 }
 
+// One ordered WebView message stream. Keep only the newest edit for each live row.
+let nextSeq = 0, lastAck = 0
+const pending = new Map<number, { seq: number; clear: () => void }>()
+
 const WindowControl = memo(function WindowControl({ item, paused }: { item: Item; paused: boolean }) {
-  const [drag, setDrag] = useState<number | null>(null)
-  const level = drag ?? item.level
+  const [preview, setPreview] = useState<number | null>(null)
+  const level = preview ?? item.level
+  function change(value: number) {
+    const seq = ++nextSeq
+    pending.set(item.id, { seq, clear: () => setPreview(null) })
+    setPreview(value)
+    send("level", { id: item.id, value, seq })
+  }
   const identity = item.app + " — " + item.title
   return <li className="flex h-[76px] flex-col justify-center gap-1.5">
     <div className="flex items-center gap-2.5">
@@ -52,17 +63,12 @@ const WindowControl = memo(function WindowControl({ item, paused }: { item: Item
       <Tip text="Reset to original brightness (100%)">
         <Button variant="outline" size="xs" className="h-[25px] w-[55px] font-mono font-normal text-[12px] tabular-nums"
           aria-label={"Reset " + identity} disabled={paused}
-          onClick={() => send("level", { id: item.id, value: 100 })}>{level}%</Button>
+          onClick={() => change(100)}>{level}%</Button>
       </Tip>
     </div>
     <Slider min={10} max={150} step={5} value={[level]} aria-label={identity} disabled={paused}
       data-original={level === 100 ? "true" : "false"}
-      onValueChange={([value]) => {
-        setDrag(value)
-        send("level", { id: item.id, value })
-      }}
-      onValueCommit={() => setDrag(null)}
-      onLostPointerCapture={() => setDrag(null)} onBlur={() => setDrag(null)} />
+      onValueChange={([value]) => change(value)} />
   </li>
 })
 
@@ -161,6 +167,10 @@ function Panel({ state }: { state: State }) {
 const root = createRoot(document.getElementById("root")!)
 let rows: Item[] = []
 bridge.addEventListener("message", ({data}) => {
+  const ack = data.ack ?? nextSeq // The synchronous test bridge omits ack.
+  if (ack < lastAck) return
+  lastAck = ack
+  nextSeq = Math.max(nextSeq, ack)
   document.documentElement.classList.toggle("dark", data.dark)
   if (data.windows !== null) rows = data.windows
   else rows = rows.map(row => {
@@ -168,5 +178,13 @@ bridge.addEventListener("message", ({data}) => {
     return level == null || row.level === level ? row : { ...row, level }
   })
   root.render(<Panel state={{ ...data, windows: rows }}/>)
+  // Retire the preview with the host render, including replies with no changed levels.
+  for (const [id, edit] of pending) {
+    if (edit.seq <= ack || data.paused || data.settings ||
+        (data.windows !== null && !data.windows.some(row => row.id === id))) {
+      pending.delete(id)
+      edit.clear()
+    }
+  }
 })
 send("ready")

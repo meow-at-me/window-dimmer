@@ -43,6 +43,7 @@ internal sealed class DimmerPanel : Window
         return reader.ReadToEnd();
     });
     private long _nextRowId;
+    private long _levelAck;
     private List<WindowItem> _items = [];
     private WebView2? _browser;
     private int _attempt;
@@ -273,6 +274,7 @@ internal sealed class DimmerPanel : Window
         _loading.Stop();
         _idle.Stop();
         _ready = false;
+        _levelAck = 0;
         _startupEnvironment = null;
         var old = _browser;
         _browser = null;
@@ -374,6 +376,7 @@ internal sealed class DimmerPanel : Window
         }
         var state = new
         {
+            ack = _levelAck,
             theme = _settings.Theme.ToString(), dark = Palette.IsDark(_settings.Theme),
             wheel = Settings.Label(_settings.Wheel), keys = Settings.Label(_settings.Keys),
             keysReady = _keysReady, wheelReady = _wheelReady,
@@ -395,7 +398,7 @@ internal sealed class DimmerPanel : Window
         }
     }
 
-    private sealed record Command(string? action, long id, int? value, string? option);
+    private sealed record Command(string? action, long id, int? value, string? option, long? seq = null);
 
     private void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -417,9 +420,17 @@ internal sealed class DimmerPanel : Window
         switch (cmd.action)
         {
             case "level":
-                if (_brightness.Paused || cmd.value is not int level || level is < 10 or > Brightness.Maximum || level % 5 != 0) return;
+                if (cmd.seq is long seq && (seq <= _levelAck || seq > 9_007_199_254_740_991L)) return;
+                if (cmd.value is not int level || level is < 10 or > Brightness.Maximum || level % 5 != 0) return;
                 var item = _items.Find(w => _rowIds[w.Target] == cmd.id);
-                if (item != null) _brightness.Set(item.Target, level);
+                if (item == null) return;
+                if (!_brightness.Paused) _brightness.Set(item.Target, level);
+                if (cmd.seq is long processed)
+                {
+                    // Even a rejected or unchanged level needs a reply. Keep the existing batching.
+                    _levelAck = processed;
+                    ScheduleUpdate();
+                }
                 return;
             case "pause": _brightness.SetPaused(!_brightness.Paused); return;
             case "reset": _brightness.Reset(); return;
