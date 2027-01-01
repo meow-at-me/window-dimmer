@@ -32,6 +32,8 @@ internal sealed class DimmerPanel : Window
     private Task<CoreWebView2Environment>? _startupEnvironment;
     private readonly Dictionary<string, string?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Target, long> _rowIds = new();
+    private readonly Dictionary<long, int> _sent = new();
+    private readonly Dictionary<long, int> _changes = new();
     // Reuse the one immutable page across WebView lifetimes. Re-reading it on
     // every open would allocate several large strings, even for an empty list.
     private static readonly Lazy<string> Page = new(() =>
@@ -113,6 +115,8 @@ internal sealed class DimmerPanel : Window
                 _refresh.Stop();
                 _items.Clear();
                 _rowIds.Clear();
+                _sent.Clear();
+                _changes.Clear();
                 _icons.Clear();
                 Push();
                 _idle.Start();
@@ -135,8 +139,7 @@ internal sealed class DimmerPanel : Window
         try
         {
             if (Web is not { } browser) return;
-            browser.MemoryUsageTargetLevel = IsVisible
-                ? CoreWebView2MemoryUsageTargetLevel.Normal : CoreWebView2MemoryUsageTargetLevel.Low;
+            browser.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
             if (!IsVisible) await browser.TrySuspendAsync();
             // WebView2 resumes automatically when the panel becomes visible.
         }
@@ -302,6 +305,7 @@ internal sealed class DimmerPanel : Window
     {
         // Keep rows stable while open even when the foreground window changes.
         var current = _windows();
+        if (ifChanged && _items.SequenceEqual(current)) { Fit(); return; }
         var indices = _items.Select((w, i) => (w.Target, i)).ToDictionary(x => x.Target, x => x.i);
         var ordered = current.OrderBy(w => indices.GetValueOrDefault(w.Target, int.MaxValue)).ToList();
         if (ifChanged && _items.SequenceEqual(ordered)) { Fit(); return; }
@@ -358,6 +362,16 @@ internal sealed class DimmerPanel : Window
             return;
         }
         if (!_ready) return;
+        if (!levelsOnly) _sent.Clear();
+        _changes.Clear();
+        foreach (var item in _items)
+        {
+            long id = _rowIds[item.Target];
+            int level = _brightness.Level(item.Target);
+            if (_sent.TryGetValue(id, out int previous) && previous == level) continue;
+            _sent[id] = level;
+            if (levelsOnly) _changes[id] = level;
+        }
         var state = new
         {
             theme = _settings.Theme.ToString(), dark = Palette.IsDark(_settings.Theme),
@@ -366,11 +380,11 @@ internal sealed class DimmerPanel : Window
             indicator = _settings.ShowLevel, login = _login, paused = _brightness.Paused,
             settings = _settingsOpen, warning = _warning, count = _brightness.Count,
             // Avoid serializing every title and PNG for each step of a drag.
-            levels = levelsOnly ? _items.ToDictionary(i => _rowIds[i.Target], i => _brightness.Level(i.Target)) : null,
+            levels = levelsOnly ? _changes : null,
             windows = levelsOnly ? null : _items.Select(item => new
             {
                 id = _rowIds[item.Target], app = item.App, title = item.Title,
-                level = _brightness.Level(item.Target), icon = IconFor(item.IconPath)
+                level = _sent[_rowIds[item.Target]], icon = IconFor(item.IconPath)
             })
         };
         try { Web?.PostWebMessageAsJson(JsonSerializer.Serialize(state)); }
@@ -395,7 +409,7 @@ internal sealed class DimmerPanel : Window
             _loading.Stop();
             _ready = true;
             Push();
-            if (!IsVisible) Dispatcher.BeginInvoke(DispatcherPriority.Background, SetBrowserActivity);
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, SetBrowserActivity);
             return;
         }
         if (!IsVisible || !_ready) return;
