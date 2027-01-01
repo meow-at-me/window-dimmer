@@ -179,10 +179,13 @@ internal sealed class DimmerPanel : Window
     private void ApplyAppearance()
     {
         bool useDark = Palette.IsDark(_settings.Theme);
-        if (_appliedDark == useDark) return;
-        Palette.Apply(this, useDark ? Appearance.Dark : Appearance.Light);
-        _appliedDark = useDark;
-        SetResourceReference(BackgroundProperty, "Canvas");
+        if (_appliedDark != useDark)
+        {
+            Palette.Apply(this, useDark ? Appearance.Dark : Appearance.Light);
+            SetResourceReference(BackgroundProperty, "Canvas");
+            _appliedDark = useDark;
+        }
+        // Native attributes belong to the HWND and can fail independently.
         var handle = new WindowInteropHelper(this).Handle;
         int dark = useDark ? 1 : 0, round = 2;
         Native.DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
