@@ -33,8 +33,11 @@ internal static partial class Program
 
     private sealed class InputEditor : Forms.Form
     {
+        public bool EnteredMenu { get; private set; }
+
         protected override void WndProc(ref Forms.Message m)
         {
+            if (m.Msg == 0x211) EnteredMenu = true;
             if (m.Msg is 0x112 or 0x211 or 0x212)
                 Console.WriteLine($"EDITOR message=0x{m.Msg:X} command=0x{m.WParam:X}");
             base.WndProc(ref m);
@@ -125,6 +128,7 @@ internal static partial class Program
                 checkpoint = "foreground check";
                 Guard();
                 if (app.HasExited) throw new InvalidOperationException("Release process exited.");
+                if (editor.EnteredMenu) throw new InvalidOperationException("The editor entered a menu loop.");
                 if (leaked != 0) throw new InvalidOperationException("A reserved shortcut reached the editor.");
             }
             void Until(Func<bool> done, string phase, int timeout = 3000)
@@ -175,7 +179,7 @@ internal static partial class Program
             // Discover the UI thread from a layer adjacent to our editor. Inspect
             // only windows belonging to the specific process started above.
             uint ui = 0;
-            bool AtLevel(int level)
+            bool AtLevel(int level, int expectedIndicators = 1)
             {
                 var adjacent = GetWindow(editor.Handle, Prev);
                 if (ui == 0)
@@ -206,7 +210,7 @@ internal static partial class Program
                     var magnifier = FindWindowEx(h, 0, "Magnifier", null);
                     if ((level > 100) != (magnifier != 0 && IsWindowVisible(magnifier))) return false;
                 }
-                return layers == (level == 100 ? 0 : 1) && indicators == 1;
+                return layers == (level == 100 ? 0 : 1) && indicators == expectedIndicators;
             }
 
             // The singleton event is created before App.Configure() registers
@@ -254,7 +258,7 @@ internal static partial class Program
                 if (unbound && key is 120 or -120)
                 {
                     VerifyText();
-                    Check(plainWheel == 1 && AtLevel(100), "unbound wheel reached editor without changing level");
+                    Check(plainWheel == 1 && AtLevel(100, 0), "unbound wheel reached editor without changing level or showing an indicator");
                     return;
                 }
                 Until(() => AtLevel(level), phase);
@@ -266,6 +270,7 @@ internal static partial class Program
             for (int level = 105; level <= 125; level += 5) Step(pageUp, level);
             Step(pageDown, 120);
             Step(home, 100);
+            if (unbound) Until(() => AtLevel(100, 0), "Home indicator dismissed");
             Step(-120, 95);
             if (unbound) return;
             Step(120, 100);

@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -148,7 +148,7 @@ jobs:
           Write-Host "Battery devices:" @(Get-CimInstance Win32_Battery).Count
           $engines = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue)
           Write-Host "GPU engine counters available:" $engines.Count
-          foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stress.cs','Browsers.cs') {
+          foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stress.cs','Browsers.cs','Backlog.cs') {
             Copy-Item tests/$file previous/tests -Force
           }
           Copy-Item ui/dist previous/ui/dist -Recurse
@@ -224,6 +224,22 @@ jobs:
           # Limit the managed heap only. Do not exhaust the machine's RAM.
           $env:DOTNET_GCHeapHardLimit = '2000000'
           dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --stress
+      - name: Compare input delivery to an empty-queue wait with 50 overlapping windows
+        if: inputs.suite == 'backlog'
+        timeout-minutes: 3
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DOTNET_GCHeapHardLimit: '2000000'
+        run: |
+          $test = 'tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll'
+          dotnet $test --backlog
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet $test --backlog --drain
+          if ($LASTEXITCODE -eq 72) {
+            Write-Host 'The old drain-until-empty loop stalled. See dispatcher timings above.'
+            exit 0
+          }
+          exit $LASTEXITCODE
       - name: Multiple boosts on a real dispatcher
         if: inputs.suite == 'stress'
         timeout-minutes: 2

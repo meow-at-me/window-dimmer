@@ -67,7 +67,7 @@ internal static partial class Program
             var work = Monitor(MonitorFromWindow(a, 2)).Work;
             int width = Math.Min(520, (work.Width - 60) / 2);
             Check(width >= 220 && SetWindowPos(a, 0, work.Left + 16, work.Top + 32, width, 300, NoActivate | NoZOrder) &&
-                SetWindowPos(b, Chord == "shift-ctrl" ? NotTopmost : Topmost, work.Left + width + 36, work.Top + 32, width, 240, NoActivate),
+                SetWindowPos(b, Topmost, work.Left + width + 36, work.Top + 32, width, 240, NoActivate),
                 "two non-overlapping fixtures without activation");
             void OriginalSources()
             {
