@@ -33,7 +33,7 @@ internal sealed class Brightness : IDisposable
         _exclude = exclude ?? ExcludeOwnLayer;
         _callback = OnWindowEvent;
         _repair = new DispatcherTimer(DispatcherPriority.Background) { Interval = ActiveInterval };
-        _repair.Tick += (_, _) => Refresh();
+        _repair.Tick += (_, _) => Refresh(maintenance: true);
     }
 
     public int Level(Target target) => _shades.TryGetValue(target, out var shade) ? shade.Level : 100;
@@ -208,20 +208,22 @@ internal sealed class Brightness : IDisposable
         });
     }
 
-    internal void Refresh(bool checkClip = true)
+    internal void Refresh(bool checkClip = true, bool maintenance = false)
     {
         // The event stream and the repair timer share a stable snapshot.
         // A callback can drop a window while the loop is still running.
         foreach (var target in _tracked ??= [.. _shades.Keys])
         {
-            // Only global event sweeps may defer. Direct target events,
-            // user input, resume and periodic repairs still apply immediately.
-            if (!checkClip && !Paused && _shades.TryGetValue(target, out var layer) &&
+            // A repair can land in the same transient frame as a reorder.
+            // Input, resume and direct target events never wait on this timer.
+            if ((maintenance || !checkClip) && !Paused &&
+                _shades.TryGetValue(target, out var layer) && layer.Level > 100 &&
                 target.Alive && layer.Alive && layer.WaitForLocation(target.Hwnd))
             {
-                if (_retry == null)
-                    _retry = new DispatcherTimer(TimeSpan.FromMilliseconds(1), DispatcherPriority.Render, RetryRestore, _dispatcher);
-                else if (!_retry.IsEnabled) _retry.Start();
+                // A 1 ms retry can still beat the source returning to its real
+                // bounds. Keep one deadline for the whole burst of events.
+                _retry ??= new DispatcherTimer(TimeSpan.FromMilliseconds(8), DispatcherPriority.Render, RetryRestore, _dispatcher);
+                if (!_retry.IsEnabled) _retry.Start();
                 continue;
             }
             RefreshOne(target, checkClip);

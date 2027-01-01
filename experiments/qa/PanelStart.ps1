@@ -117,7 +117,7 @@ PanelTrace.Mark("controller.begin");
         if ($engine.LinkType) { throw 'Linked restore source' }
         $code = Get-Content -LiteralPath $engine.FullName -Raw -Encoding utf8
         $code = Add-TraceMarks $code ([ordered]@{
-            '_repair.Tick += (_, _) => Refresh();' = '_repair.Tick += (_, _) => Refresh(origin: "repair");'
+            '_repair.Tick += (_, _) => Refresh(maintenance: true);' = '_repair.Tick += (_, _) => Refresh(maintenance: true, origin: "repair");'
             'if (Count == 0 || id != 0 || child != 0) return;' = @'
 RestoreTrace.Event(hwnd, type, time, id == 0 && child == 0);
         if (Count == 0 || id != 0 || child != 0) return;
@@ -125,7 +125,7 @@ RestoreTrace.Event(hwnd, type, time, id == 0 && child == 0);
             'RefreshOne(target, false);' = 'RefreshOne(target, false, "direct", type);'
             'Refresh(checkClip: false);' = 'Refresh(checkClip: false, origin: "render.all");'
             'RefreshOne(_pendingTarget, false);' = 'RefreshOne(_pendingTarget, false, "render.one");'
-            'internal void Refresh(bool checkClip = true)' = 'internal void Refresh(bool checkClip = true, string origin = "sync")'
+            'internal void Refresh(bool checkClip = true, bool maintenance = false)' = 'internal void Refresh(bool checkClip = true, bool maintenance = false, string origin = "sync")'
             'RefreshOne(target, checkClip);' = 'RefreshOne(target, checkClip, origin);'
             'RefreshOne(target, true);' = 'RefreshOne(target, true, "retry");'
             'private void RefreshOne(Target target, bool checkClip)' = 'private void RefreshOne(Target target, bool checkClip, string origin, uint kind = 0)'
