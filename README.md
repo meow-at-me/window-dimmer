@@ -71,6 +71,8 @@ PowerPoint's windowed and full-screen shows were checked on one display. If you 
 
 ### Sharing your screen
 
+The [Chrome capture tests on this branch](docs/restore-tests.md#what-chrome-captured) found the same gray values at 50%, 100% and 125% for both a single window and the entire desktop. These were local video streams on test machines. A live Zoom or Meet call still needs an audience check.
+
 **Capture exclusion is automatic from version 0.1.1 onward.** Window Dimmer asks Windows to leave both the dimming and brightening layers and the temporary percentage indicator out of supported captures. It applies this rule at all times, so you do not have to tell the app when a meeting starts. If Windows cannot confirm exclusion for an adjustment layer, that window returns to 100% and the panel shows a warning.
 
 The [Windows capture setting](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) works with supported capture methods. Other recording methods and external capture devices can still show the local effect. The controls panel itself may appear in a desktop share. Hide it before presenting.
