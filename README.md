@@ -137,7 +137,7 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 | The panel and tray both stop responding | Open Task Manager with `Ctrl + Shift + Esc`. Under **Details**, select `WindowDimmer.exe` and choose **End task**. The adjustments disappear when the app closes. Saved preferences stay on disk. |
 | A dark patch gets out of place | Pause and resume, or choose **Reset all** from the tray. If needed, quit Window Dimmer. Closing the process removes its overlays. |
 | A brightened window briefly shows an old color | Return it to **100%**. To make it stand out, try dimming the surrounding windows instead. This also reduces the work Windows does while other apps overlap it. |
-| The number jumps back after dragging or holding an arrow key | Check the final percentage. On this experimental branch the panel keeps the requested value visible until Windows confirms the result. The published installer does not include that change. |
+| The number jumps back after dragging or holding an arrow key | Check the final percentage. On this experimental branch the panel keeps the requested value visible until the app replies with the applied level. The published installer does not include that change. |
 | The recording shows the adjustment | Check that you are using 0.1.1 or later. Share a single app or tab and check the audience view. Use **Pause** if the recorder still includes the effect. |
 | A layer could not be excluded from capture | Leave the window at 100%. Check that your version of Windows supports capture exclusion, then try again. |
 
