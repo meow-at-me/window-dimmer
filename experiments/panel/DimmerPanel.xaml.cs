@@ -115,9 +115,8 @@ internal sealed partial class DimmerPanel : Window
 
     private nint Handle => new WindowInteropHelper(this).Handle;
 
-    internal void Open(bool fromTray = false)
+    internal void Open(nint foreground = 0)
     {
-        nint foreground = fromTray ? Native.GetForegroundWindow() : 0;
         if (!IsVisible)
         {
             Native.GetCursorPos(out var point);

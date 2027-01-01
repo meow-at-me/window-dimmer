@@ -25,7 +25,7 @@ function Set-WorkerTrial {
             'Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,' = 'if (!background) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,'
             '_brightness.Prepare();' = '((Brightness)_brightness).Prepare();'
             '_panel!.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);' = 'Configure();'
-            '_panel.Open(fromTray);' = '_panel!.Open(fromTray);'
+            '_panel.Open(foreground);' = '_panel!.Open(foreground);'
             '_input.Configure(_settings, _brightness.Paused);' = @'
 if (_brightness is WorkerBrightness worker)
         {

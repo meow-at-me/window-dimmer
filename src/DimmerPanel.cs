@@ -151,9 +151,8 @@ internal sealed class DimmerPanel : Window
         }
     }
 
-    public void Open(bool fromTray = false)
+    public void Open(nint foreground = 0)
     {
-        nint foreground = fromTray ? Native.GetForegroundWindow() : 0;
         if (IsVisible) { Fit(); ActivateFromTray(); return; }
         _settingsOpen = false;
         _login = Settings.AtLogin();

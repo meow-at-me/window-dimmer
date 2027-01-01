@@ -77,7 +77,7 @@ internal static class PanelTrace
         'try { _startupEnvironment = _environment(); }' = 'try { PanelTrace.Mark("env.begin"); _startupEnvironment = _environment(); PanelTrace.Mark("env.return"); }'
         '_idle.Start();' = 'PanelTrace.Mark("panel.hidden"); _idle.Start();'
         '_idle.Tick += (_, _) => ReleaseBrowser();' = '_idle.Tick += (_, _) => { PanelTrace.Mark("idle.release"); ReleaseBrowser(); };'
-        'nint foreground = fromTray' = 'PanelTrace.Mark("panel.open"); nint foreground = fromTray'
+        'if (IsVisible) { Fit(); ActivateFromTray();' = 'PanelTrace.Mark("panel.open"); if (IsVisible) { Fit(); ActivateFromTray();'
         'var hwnd = new WindowInteropHelper(this).EnsureHandle();' = 'var hwnd = new WindowInteropHelper(this).EnsureHandle(); PanelTrace.Mark("panel.hwnd");'
         '        Show();' = '        PanelTrace.Mark("panel.show"); Show(); PanelTrace.Mark("panel.shown");'
         'if (_browser != null || _basic != null) { Push(); return; }' = 'if (_browser != null || _basic != null) { PanelTrace.Mark(_basic != null ? "load.basic" : "load.reuse"); Push(); return; }'

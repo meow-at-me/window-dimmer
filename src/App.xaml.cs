@@ -75,12 +75,15 @@ public partial class App : Application
 
     private void OpenPanel(bool fromTray = false)
     {
+        // The first panel can take time to construct. The user may have
+        // switched to a different window before it is ready to activate.
+        nint foreground = fromTray ? Native.GetForegroundWindow() : 0;
         if (_panel == null)
         {
             CreatePanel();
             _panel!.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);
         }
-        _panel.Open(fromTray);
+        _panel.Open(foreground);
     }
 
     private void CreateTray()

@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -129,6 +129,7 @@ jobs:
           ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]'
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'typing' && '["default","unbound-ctrl"]'
+           || inputs.suite == 'trayfocus' && '["control","fixed"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
            || inputs.suite == 'sliders' && '["keys","drag","delay"]'
            || inputs.suite == 'pair' && '["forward","reverse"]'
@@ -213,6 +214,30 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Measure-Gpu.ps1 -Cover
+      - uses: actions/checkout@v6
+        if: inputs.suite == 'trayfocus' && matrix.mode == 'control'
+        with:
+          ref: ae3c71050b55d7f7369a1f9d2ecc5c43de123284
+          path: prior-focus
+          persist-credentials: false
+          sparse-checkout: src
+      - name: Focus when switching editors during the first tray activation
+        if: inputs.suite == 'trayfocus'
+        timeout-minutes: 8
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_VARIANT: ${{ matrix.mode }}
+        run: |
+          if ($env:DIMMER_VARIANT -eq 'control') {
+            foreach ($file in 'App.xaml.cs','DimmerPanel.cs') {
+              Copy-Item "prior-focus/src/$file" "src/$file"
+            }
+          }
+          . .\experiments\qa\TrayFocus.ps1
+          Set-TrayFocusProbe -Base $env:GITHUB_WORKSPACE
+          .\build.ps1 -UseBuiltPanel -SkipInstaller
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Invoke-TrayFocusTrial -Base $env:GITHUB_WORKSPACE -Variant $env:DIMMER_VARIANT
       - name: Real desktop input into a disposable text editor
         if: contains(fromJSON('["live","menu","dispatch","typing"]'), inputs.suite) || (inputs.suite == 'worker' && matrix.mode != 'worker' && matrix.mode != 'current')
         timeout-minutes: 12
