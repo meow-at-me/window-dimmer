@@ -176,8 +176,98 @@ internal static partial class Program
         brightness.Reset();
         brightness.Reset();
         Expect(!brightness.Paused && brightness.Count == 0, "double reset when paused");
+        RestoreRetryEdges(x, y);
         Console.WriteLine($"Edge cases: {_edges - EdgeFailures.Count}/{_edges} passed");
         if (EdgeFailures.Count > 0) throw new InvalidOperationException(string.Join(" | ", EdgeFailures));
+    }
+
+    private static void RestoreRetryEdges(int x, int y)
+    {
+        // Own-process events are skipped. Simulate just one global sweep, then
+        // move again without delivering a location event or calling Refresh.
+        using var sample = new Sample(x, y, "Restore retry");
+        nint h = sample.Handle;
+        var target = new Target(h, (uint)Environment.ProcessId, GetWindowThreadProcessId(h, out _));
+        int disable = 1;
+        DwmSetWindowAttribute(h, 3, ref disable, sizeof(int));
+        void Place(int d)
+        {
+            if (!SetWindowPos(h, Topmost, x + d, y + d, 220 + d, 125 + d, NoActivate | Show))
+                throw new InvalidOperationException("Could not place the restore retry sample");
+        }
+        long heartbeat = 0, request = 0, first = 0;
+        bool checkedVisible = false, deny = false;
+        using var b = new Brightness(handle =>
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (request == 0) heartbeat = now;
+            else if (first == 0) { first = now; checkedVisible = IsWindowVisible(handle); }
+            return !deny && ExcludeOwnLayer(handle);
+        });
+        foreach (string mode in new[] { "hide", "minimize", "pause", "reset", "deny" })
+        {
+            b.Reset();
+            request = first = 0;
+            checkedVisible = deny = false;
+            Place(0);
+            nint focus = GetForegroundWindow();
+            b.Set(target, 125);
+            nint layer = b.Overlay(target);
+            bool Aligned() => b.Level(target) == 125 && b.Overlay(target) == layer &&
+                IsWindowVisible(layer) && IsWindowVisible(GetWindow(layer, 5)) && GetWindow(h, Prev) == layer &&
+                GetWindowRect(layer, out var r) && r == Frame(h) && WindowFromPoint(new Point(r.Left + 40, r.Top + 40)) == h &&
+                GetWindowDisplayAffinity(layer, out uint mask) && mask == ExcludeFromCapture &&
+                GetLayeredWindowAttributes(layer, out _, out byte alpha, out uint flags) && (flags & 2) != 0 &&
+                alpha == Shade.Alpha(125) && b.Warning.Length == 0;
+            Check(Aligned(), $"retry {mode} protected initial layer");
+            // Synchronize with a real 260 ms repair. Time the next protection
+            // check before Follow, independently of the cost of resizing.
+            heartbeat = 0;
+            SpinUntil(() => heartbeat != 0, $"retry {mode} initial repair");
+            long repaired = heartbeat;
+            Rect old = Frame(h);
+            ShowWindow(h, mode == "minimize" ? 7 : 0);
+            b.Refresh(checkClip: false);
+            Check(!IsWindowVisible(layer), $"retry {mode} hidden before restore");
+            ShowWindow(h, 4);
+            Place(24);
+            Rect transient = Frame(h);
+            Check(!IsIconic(h) && IsWindowVisible(h) && transient != old, $"retry {mode} changed bounds");
+            request = Stopwatch.GetTimestamp();
+            b.Refresh(checkClip: false);
+            bool deferred = !IsWindowVisible(layer) && first == 0 && b.Overlay(target) == layer &&
+                GetWindowDisplayAffinity(layer, out uint hiddenMask) && hiddenMask == ExcludeFromCapture;
+            Expect(deferred, $"retry {mode} skipped transient bounds {transient}, visible={IsWindowVisible(layer)}");
+            if (!deferred) continue;
+            deny = mode == "deny";
+            Place(48);
+            Check(Frame(h) != transient, $"retry {mode} final bounds changed");
+            if (mode is "pause" or "reset")
+            {
+                if (mode == "pause") b.SetPaused(true); else b.Reset();
+                DispatchFor(TimeSpan.FromMilliseconds(80));
+                Expect(first == 0 && !IsWindowVisible(layer) && (mode == "pause"
+                    ? b.Paused && b.Level(target) == 125 : b.Count == 0 && !IsWindow(layer)),
+                    $"retry {mode} cancelled pending show");
+                if (mode == "pause") b.SetPaused(false);
+            }
+            else
+            {
+                SpinUntil(() => first != 0, $"retry {mode} missing protection check");
+                double ms = Stopwatch.GetElapsedTime(request, first).TotalMilliseconds;
+                double sinceRepair = Stopwatch.GetElapsedTime(repaired, first).TotalMilliseconds;
+                Expect(!checkedVisible && sinceRepair < 230,
+                    $"retry {mode} checked while hidden after {ms:F2} ms, {sinceRepair:F2} ms since repair");
+            }
+            bool ok = mode switch
+            {
+                "deny" => !IsWindow(layer) && b.Count == 0 && b.Level(target) == 100 && b.Warning.Contains("capture"),
+                "reset" => b.Count == 0 && b.Level(target) == 100 && !IsWindow(layer),
+                _ => !b.Paused && first != 0 && !checkedVisible && Aligned()
+            };
+            Expect(ok && GetForegroundWindow() == focus, $"retry {mode} result level={b.Level(target)} " +
+                $"visible={IsWindowVisible(layer)} focus={GetForegroundWindow() == focus} warning={b.Warning}");
+        }
     }
 
     private static void PlacementEdges()
