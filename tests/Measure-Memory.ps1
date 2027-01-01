@@ -44,6 +44,16 @@ if ($running.Count) { throw 'Close the running app before automated measurement.
 $exe=(Resolve-Path -LiteralPath $File).Path
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $root=[System.Windows.Automation.AutomationElement]::RootElement
+if ($CheckIdle -and !('DimmerPanelProbe' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DimmerPanelProbe {
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+}
+'@
+}
 
 function Find-DimmerControl([string]$name) {
     $query=if ($name -eq 'Slider') {
@@ -62,7 +72,10 @@ function Find-DimmerControl([string]$name) {
                     foreach ($control in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,$query)) {
                         if ($CheckIdle -and $name -eq 'Slider' -and $control.Current.Name -notlike '*Panel benchmark*') { continue }
                         if ($control.Current.IsEnabled -and !$control.Current.IsOffscreen -and
-                            $control.Current.BoundingRectangle.Width -gt 0) {return $control}
+                            $control.Current.BoundingRectangle.Width -gt 0) {
+                            if ($CheckIdle) { $script:panelHandle = [IntPtr]$win.Current.NativeWindowHandle }
+                            return $control
+                        }
                     }
                 }
             }
@@ -89,7 +102,8 @@ function Test-DimmerLevel([int]$set = 0) {
     $expected = if ($set) { $set } else { 125 }
     if ($value.Current.Value -ne $expected) { throw 'Adjusted fixture lost its level' }
     $app.Refresh()
-    Write-Host "RETAINED level=$expected handles=$($app.HandleCount) panel=$($app.MainWindowHandle)"
+    if (![DimmerPanelProbe]::IsWindowVisible($script:panelHandle)) { throw 'Missing visible panel handle' }
+    Write-Host "RETAINED level=$expected handles=$($app.HandleCount) panel=$script:panelHandle"
 }
 
 function Show-DimmerPanel {
@@ -144,6 +158,11 @@ try {
         Get-DimmerMemory "Hidden 3s"
         Start-Sleep -Seconds ($Wait - 3)
         Get-DimmerMemory "Hidden $($Wait)s"
+        if ($CheckIdle) {
+            $alive = [DimmerPanelProbe]::IsWindow($script:panelHandle)
+            Write-Host "NATIVE hidden hwnd=$script:panelHandle alive=$alive"
+            if ($alive -eq ($exe -like '*\dispose\WindowDimmer.exe')) { throw 'Unexpected hidden window lifetime' }
+        }
     }
     $last=Show-DimmerPanel
     if ($CheckIdle) { Test-DimmerLevel }
