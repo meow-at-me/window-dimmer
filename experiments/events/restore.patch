@@ -31,13 +31,14 @@ diff --git a/src/Brightness.cs b/src/Brightness.cs
 diff --git a/src/Shade.cs b/src/Shade.cs
 --- a/src/Shade.cs
 +++ b/src/Shade.cs
-@@ -67,10 +67,12 @@
+@@ -68,11 +68,13 @@
          Level = level;
      }
 
 -    public void Hide()
 +    private void Hide(bool detach = false)
      {
+         AwaitingLocation = false;
          _lightness?.Stop();
 -        if (IsWindowVisible(Handle)) ShowWindow(Handle, 0);
 +        if (!IsWindowVisible(Handle)) return;
@@ -46,8 +47,8 @@ diff --git a/src/Shade.cs b/src/Shade.cs
      }
 
      internal bool Park()
-@@ -85,7 +87,7 @@
-     {
+@@ -99,7 +101,7 @@
+         AwaitingLocation = false;
          if (paused || !IsWindowVisible(target) || IsIconic(target) || Cloaked(target))
          {
 -            Hide();

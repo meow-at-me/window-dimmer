@@ -13,10 +13,10 @@ diff --git a/src/Brightness.cs b/src/Brightness.cs
      public bool Paused { get; private set; }
      public int Count => _shades.Count;
      public event Action? Changed;
-@@ -32,6 +37,7 @@
+@@ -34,6 +39,7 @@
          _callback = OnWindowEvent;
-         _repair = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(260) };
-         _repair.Tick += (_, _) => Refresh();
+         _repair = new DispatcherTimer(DispatcherPriority.Background) { Interval = ActiveInterval };
+         _repair.Tick += (_, _) => Refresh(maintenance: true);
 +        _shrink.Tick += (_, _) => CompactSpare();
      }
 
@@ -89,14 +89,14 @@ diff --git a/src/Brightness.cs b/src/Brightness.cs
              return;
          }
          try
-@@ -132,6 +165,7 @@
-     {
+@@ -134,6 +167,7 @@
          Paused = value;
+         if (!value) _repair.Interval = ActiveInterval;
          Refresh();
 +        if (value) CompactSpare();
-         Changed?.Invoke();
-     }
-
+         // While explicitly paused only missed destroy events need repair.
+         // Resume always refreshes synchronously, including capture protection.
+         if (Paused)
 @@ -221,11 +255,11 @@
          }
      }
