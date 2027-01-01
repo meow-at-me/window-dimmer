@@ -1,7 +1,7 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
       [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover,
-      [switch] $Indicator, [switch] $FastFilter)
+      [switch] $Indicator, [switch] $FastFilter, [switch] $NativeClock)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -26,6 +26,11 @@ if ($Indicator) {
     . ./experiments/performance/indicator/Timer.ps1
     $variants = 'control','deadline','draw','combined'
     $reference = @{}
+}
+if ($NativeClock) {
+    . ./experiments/performance/redraw/Timer.ps1
+    $variants = 'control','nativeclock'
+    if ($env:DIMMER_PHASE -notin 'cost','pixels') { throw 'Unknown timer comparison phase' }
 }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $incomplete = [Collections.Generic.List[string]]::new()
@@ -140,6 +145,15 @@ function New-RendererBuild([string] $variant) {
         Set-Content $file $source.Replace($entry, 'if (args.Contains("--indicator-trial")) { IndicatorTrial(); return 0; } ' + $entry)
         if ($variant -ne 'combined') { Set-IndicatorTrial -Base $base -Variant $variant }
     }
+    if ($NativeClock) {
+        Copy-Item experiments/qa/RedrawCost.cs "$base/tests/"
+        $file = "$base/tests/Program.cs"
+        $source = Get-Content $file -Raw
+        $entry = 'if (args.Contains("--latency-target"))'
+        if ([regex]::Matches($source, [regex]::Escape($entry)).Count -ne 1) { throw 'Test entry point changed' }
+        Set-Content $file $source.Replace($entry, 'if (args.Contains("--redraw-cost")) { RedrawCost(); return 0; } ' + $entry)
+        if ($variant -eq 'nativeclock') { Set-RedrawTimer -Base $base }
+    }
     dotnet build "$base/tests" -c Release -v:q
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     $built[$variant] = "$base/tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll"
@@ -151,7 +165,7 @@ function Invoke-RendererTrial($name, $pass, $test) {
     Write-Host "TRIAL $name $pass $test"
     $proc = Start-Process dotnet -ArgumentList "$($built[$name]) $test" -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     try {
-        $limit = if ($test -like '--uncover*') { 150000 } elseif ($Indicator) { 120000 } else { 90000 }
+        $limit = if ($test -like '--uncover*') { 150000 } elseif ($Indicator -or $NativeClock) { 120000 } else { 90000 }
         $timeout = !$proc.WaitForExit($limit)
         if ($timeout) { $proc.Kill($true) }
         $proc.WaitForExit()
@@ -194,6 +208,8 @@ function Invoke-RendererTrial($name, $pass, $test) {
             return
         }
         if ($verdict -and $lines -notcontains "PASS $verdict") { throw 'No final verdict' }
+        if ($test -eq '--redraw-cost' -and ($lines -notcontains 'REDRAW-COST COMPLETE' -or
+            @($lines -match '^REDRAW-COST phase=').Count -ne 8)) { throw 'Incomplete timer measurement' }
         if ($Indicator) {
             $images = @($lines -match '^INDICATOR RENDER ' | Sort-Object -Unique)
             if ($images.Count -ne 6 -or !($lines -match '^INDICATOR HIDE ') -or !($lines -match '^INDICATOR BENCH ')) {
@@ -216,6 +232,8 @@ foreach ($pass in 1,2) {
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
         $tests = if ($Indicator) { '--indicator-trial' }
+                 elseif ($NativeClock -and $env:DIMMER_PHASE -eq 'cost') { '--redraw-cost' }
+                 elseif ($NativeClock) { '--redraw','--restore','--probe --stamp --strict','--capture --text' }
                  elseif ($QuickCover) {
                     $option = if ($name -eq 'known') { ' --filter' }
                               elseif ($name -eq 'late') { ' --filter-late' } else { '' }
