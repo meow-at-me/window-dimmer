@@ -15,10 +15,8 @@ internal sealed class Lightness : IDisposable
     [DllImport("Magnification.dll")] private static extern bool MagSetWindowSource(nint window, Rect source);
     [DllImport("Magnification.dll")] private static extern bool MagSetColorEffect(nint window, [In] float[] matrix);
     [DllImport("user32.dll")] private static extern bool InvalidateRect(nint window, nint rect, bool erase);
-    [DllImport("user32.dll")] private static extern bool UpdateWindow(nint window);
 
     private static bool _initialized;
-    private const uint SizeHidden = NoZOrder | NoActivate | 0x8; // SWP_NOREDRAW until source is bound
     private readonly nint _host;
     private readonly nint _control;
     private readonly DispatcherTimer _redraw = new(DispatcherPriority.Background)
@@ -79,7 +77,7 @@ internal sealed class Lightness : IDisposable
         if (moved)
         {
             if ((_frame.Width != frame.Width || _frame.Height != frame.Height) &&
-                !SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, SizeHidden)) return false;
+                !SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, NoZOrder | NoActivate)) return false;
             if (!MagSetWindowSource(_control, frame)) return false;
             _frame = frame;
         }
@@ -93,17 +91,13 @@ internal sealed class Lightness : IDisposable
         return true;
     }
 
-    // On restore the control was invalidated while its host was still hidden.
-    // Paint the pending update before draining other window events.
-    public void Present() => UpdateWindow(_control);
-
     public void Stop() => _redraw.Stop();
 
     internal bool ClearSource()
     {
         Stop();
         _frame = default;
-        return SetWindowPos(_control, 0, 0, 0, 1, 1, SizeHidden) &&
+        return SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate) &&
             MagSetWindowSource(_control, new Rect(-32000, -32000, -31999, -31999));
     }
 

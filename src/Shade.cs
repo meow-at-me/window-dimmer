@@ -124,8 +124,6 @@ internal sealed class Shade : IDisposable
         if (visible && previous == Handle && frame == _last && square == _square && dpi == _dpi) return;
 
         uint flags = Passive;
-        if (!resize) flags |= NoSize;
-        if (frame.Left == _last.Left && frame.Top == _last.Top && _last != default) flags |= NoMove;
         if (previous == Handle) flags |= NoZOrder;
         else if (previous == 0 || !isTop && (ExStyle(previous) & ExTopmost) != 0)
             previous = isTop ? Topmost : Top;
@@ -138,7 +136,6 @@ internal sealed class Shade : IDisposable
         _last = frame;
         _square = square;
         _dpi = dpi;
-        if (!visible) _lightness?.Present();
     }
 
     private void Clip(nint target, Rect rect, bool square, uint dpi)

@@ -136,6 +136,23 @@ internal static partial class Program
             Pump(1100);
             Check(!popup.IsVisible && Focused() && lost == 0, "indicator timeout preserves focus");
             Check(shown == 1 && hidden == 1, $"eight adjustments produced {shown} indicator show and {hidden} hide");
+            // Deliver only to this fixture's edit control. No global key injection.
+            field.Clear();
+            const string line = "Window Dimmer 0123456789 ";
+            string expected = string.Concat(Enumerable.Repeat(line, 40));
+            for (int i = 0; i < expected.Length; i++)
+            {
+                if (!PostMessage(field.Handle, 0x102, (int)expected[i], 1))
+                    throw new InvalidOperationException("Could not queue fixture character");
+                if (i % 10 != 0) continue;
+                int level = i % 20 == 0 ? 55 : 65;
+                controller.Set(target, level);
+                popup.Display(target, level);
+                Forms.Application.DoEvents();
+            }
+            Pump(150);
+            Check(field.Text == expected && field.Focused && lost == 0 && GetForegroundWindow() == editor.Handle,
+                $"editor received {expected.Length} directed characters in order during adjustments");
         }
         finally
         {

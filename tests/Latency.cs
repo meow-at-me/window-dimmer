@@ -86,7 +86,7 @@ internal static partial class Program
             var p = new Point(frame.Left + 40, frame.Top + 40);
             Check(WindowFromPoint(p) == target.Hwnd, "latency sample unobstructed");
             if (args.Contains("--restore")) { RestoreTrials(controller, target, args.Contains("--full") ? 500 : 50); return; }
-            if (args.Contains("--probe")) { ProbeRestore(target, p); return; }
+            if (args.Contains("--probe")) { ProbeRestore(target, p, args.Contains("--strict")); return; }
             if (args.Contains("--stress")) { Stress(controller, target, p); return; }
             var watch = new Stopwatch();
             double Now() => watch.Elapsed.TotalMilliseconds;
@@ -123,9 +123,10 @@ internal static partial class Program
                 panel = Now();
                 ready = true;
             });
-            for (int i = 0; i < 41; i++)
+            int trials = args.Contains("--full") ? 200 : 20;
+            for (int i = 0; i <= trials * 2; i++)
             {
-                bool reopen = i < 21;
+                bool reopen = i <= trials;
                 if (reopen)
                 {
                     popup?.Dismiss();
@@ -134,7 +135,7 @@ internal static partial class Program
                 Flush();
                 ready = false;
                 watch.Restart();
-                bool accepted = input.AdjustAt(p, i <= 21 || i % 2 == 1 ? -120 : 120);
+                bool accepted = input.AdjustAt(p, reopen || i % 2 == 1 ? -120 : 120);
                 while (accepted && !ready && Now() < 1500) Forms.Application.DoEvents();
                 if (!ready) throw new InvalidOperationException("The wheel test window was covered");
                 Flush();
@@ -154,7 +155,7 @@ internal static partial class Program
                 Thread.Sleep(1);
             }
             Console.WriteLine($"Indicator auto-hide after final frame: {hide.Elapsed.TotalMilliseconds:F1} ms");
-            for (int i = 0; i < 20; i++)
+            for (int i = 0; i < trials; i++)
             {
                 int x = frame.Left + (i % 2 == 0 ? 48 : 0);
                 Flush();

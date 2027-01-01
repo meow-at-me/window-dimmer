@@ -84,7 +84,7 @@ internal static partial class Program
     // A test-only opt-out on the synthetic fixture, just like Capture().
     // Sample one scanline on a separate thread so reading it never stalls the UI
     // dispatcher. The production capture exclusion is tested in RestoreTrials.
-    private static void ProbeRestore(Target target, Point point)
+    private static void ProbeRestore(Target target, Point point, bool strict)
     {
         using var controller = new Brightness(_ => true);
         controller.Prepare();
@@ -108,6 +108,7 @@ internal static partial class Program
         {
             Pump(150);
             int original = Pixel();
+            int early = 0;
             Check(original is > 90 and < 170,
                 $"probe reference {original} with markers {GetPixel(dst, 9, 0) & 255}/{GetPixel(dst, 17, 0) & 255}");
             foreach (int level in new[] { 50, 125 })
@@ -117,7 +118,8 @@ internal static partial class Program
                 int expected = Pixel();
                 Check(Math.Abs(expected - original * level / 100d) < 5, $"probe level {level}% = {expected}");
                 int earlyOriginal = 0, earlyOther = 0, missed = 0;
-                List<double> times = [];
+                List<double> times = [], gaps = [];
+                var unexpected = new Dictionary<string, int>();
                 for (int i = 0; i < 60; i++)
                 {
                     RequestShow(hwnd, 6);
@@ -132,7 +134,7 @@ internal static partial class Program
                     using var ready = new ManualResetEventSlim();
                     using var start = new ManualResetEventSlim();
                     int first = -1;
-                    double delay = -1;
+                    double delay = -1, firstAt = -1;
                     var watch = new Stopwatch();
                     var reader = System.Threading.Tasks.Task.Run(() =>
                     {
@@ -142,7 +144,11 @@ internal static partial class Program
                         {
                             int value = Pixel();
                             if (value < 0) continue;
-                            if (first < 0) first = value;
+                            if (first < 0)
+                            {
+                                first = value;
+                                firstAt = watch.Elapsed.TotalMilliseconds;
+                            }
                             if (Math.Abs(value - adjusted) <= 4) { delay = watch.Elapsed.TotalMilliseconds; break; }
                         }
                     });
@@ -158,19 +164,34 @@ internal static partial class Program
                     {
                         if (Math.Abs(first - sample) <= 4) earlyOriginal++;
                         else if (Math.Abs(first - adjusted) > 4) earlyOther++;
+                        if (Math.Abs(first - adjusted) > 4)
+                        {
+                            string key = $"{first}->{adjusted}";
+                            unexpected[key] = unexpected.GetValueOrDefault(key) + 1;
+                        }
+                        gaps.Add(Math.Abs(first - adjusted) <= 4 ? 0 : delay - firstAt);
                         times.Add(delay);
                     }
                     Pump(16);
                     if (i % 30 != 29) continue;
                     string series = i < 30 ? "unchanged" : "changed";
                     Console.WriteLine($"PROBE {level}% {series} original-first={earlyOriginal} other-first={earlyOther} inconclusive={missed} of 30");
-                    if (times.Count > 0) Report($"restore to adjusted pixel {level}% {series}", times);
+                    if (times.Count > 0)
+                    {
+                        Report($"restore to adjusted pixel {level}% {series}", times);
+                        Report($"first identifiable to adjusted pixel {level}% {series}", gaps);
+                    }
+                    foreach (var pair in unexpected) Console.WriteLine($"COLOR {pair.Key} count={pair.Value}");
                     Check(missed == 0, "all first-pixel samples distinguishable");
+                    early += earlyOriginal + earlyOther;
                     earlyOriginal = earlyOther = missed = 0;
                     times.Clear();
+                    gaps.Clear();
+                    unexpected.Clear();
                 }
                 controller.Reset();
             }
+            if (strict) Check(early == 0, "no early original or stale colors in release candidate");
         }
         finally { graphics.ReleaseHdc(dst); }
     }

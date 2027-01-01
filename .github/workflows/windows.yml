@@ -50,6 +50,9 @@ jobs:
           dotnet run --project tests -c Release --no-build -- --focus
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project tests -c Release --no-build -- --latency
+      - name: Block a draft on any early or incorrect restore sample
+        if: inputs.draft
+        run: dotnet run --project tests -c Release --no-build -- --probe --strict
       - name: Build portable and installer packages
         run: |
           .\build.ps1 -UseBuiltPanel
@@ -165,6 +168,8 @@ jobs:
           Get-CimInstance Win32_VideoController | Select-Object Name
           Write-Host "Battery devices:" @(Get-CimInstance Win32_Battery).Count
           dotnet run --project tests -c Release --no-build -- --restore --full
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tests -c Release --no-build -- --latency --full
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Limit the managed heap only. Do not exhaust the machine's RAM.
           $env:DOTNET_GCHeapHardLimit = '2000000'

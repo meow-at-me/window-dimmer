@@ -153,6 +153,8 @@ The tray panel uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.s
 
 ### Memory and startup
 
+The [restore and input experiments](docs/restore-tests.md) measure the delay after a minimized window returns, including early frames that can be missed by a check several hundred milliseconds later. Run interactive tests only on a separate desktop.
+
 For the lightest start, enable **Launch at sign-in** and use the shortcuts. The app starts in the tray without loading the browser. For a manual tray-only start, run `.\WindowDimmer.exe --background` in PowerShell.
 
 Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open can take a moment. Your adjustments and shortcuts keep working throughout.

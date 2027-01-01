@@ -215,6 +215,29 @@ internal static partial class Program
                 p.Refresh();
                 Console.WriteLine($"METRIC {count} layers x200 repair wall={duration:F1} ms cpu={(p.TotalProcessorTime - cpu).TotalMilliseconds:F1} ms allocated={used} bytes");
             }
+            controller.Reset();
+            var adjusted = windows.Take(3).Select(w =>
+                new Target(w.Handle, (uint)p.Id, GetWindowThreadProcessId(w.Handle, out _))).ToArray();
+            foreach (var window in adjusted)
+            {
+                controller.Set(window, 95);
+                CheckLayer(controller.Overlay(window), 95, "just below original");
+                controller.Set(window, 100);
+                Check(controller.Overlay(window) == 0, "no layer at 100%");
+                var watch = Stopwatch.StartNew();
+                controller.Set(window, 105);
+                Forms.Application.DoEvents();
+                DwmFlush();
+                Console.WriteLine($"METRIC boost {controller.Count} at 105% through DWM {watch.Elapsed.TotalMilliseconds:F2} ms");
+                CheckLayer(controller.Overlay(window), 105, "just above original");
+            }
+            controller.SetPaused(true);
+            Check(adjusted.All(t => !IsWindowVisible(controller.Overlay(t))), "pause all three boosted windows");
+            controller.SetPaused(false);
+            Pump();
+            Check(adjusted.All(t => IsWindowVisible(controller.Overlay(t)) && controller.Level(t) == 105),
+                "resume all three boosted windows");
+            Resources("three boosted windows");
         }
         finally
         {
