@@ -34,12 +34,24 @@ internal static partial class Program
         using var controller = new Brightness();
         using var fixture = new Sample(120, 80, "Idle CPU");
         using var p = Process.GetCurrentProcess();
+        using var compositor = DesktopCompositor(p.SessionId);
+        TimeSpan? CompositorCpu()
+        {
+            try
+            {
+                compositor?.Refresh();
+                return compositor?.TotalProcessorTime;
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            { return null; }
+        }
         var target = new Target(fixture.Handle, (uint)p.Id, GetWindowThreadProcessId(fixture.Handle, out _));
         controller.Prepare();
         void Measure(string state)
         {
             Pump(250);
             p.Refresh();
+            var dwmBefore = CompositorCpu();
             var cpu = p.TotalProcessorTime;
             long bytes = GC.GetTotalAllocatedBytes(true);
             var start = Stopwatch.StartNew();
@@ -47,7 +59,10 @@ internal static partial class Program
             double seconds = start.Elapsed.TotalSeconds;
             p.Refresh();
             var delta = (p.TotalProcessorTime - cpu).TotalMilliseconds;
-            Console.WriteLine($"CPU {state} cpu={delta:F1} ms over {seconds:F2} s one-core={delta / seconds / 10:F2}% allocated={GC.GetTotalAllocatedBytes(true) - bytes} bytes");
+            long allocated = GC.GetTotalAllocatedBytes(true) - bytes;
+            var dwmDelta = CompositorCpu() - dwmBefore;
+            string usage = dwmDelta is { } value ? $"{value.TotalMilliseconds / seconds / 10:F2}%" : "unavailable";
+            Console.WriteLine($"CPU {state} cpu={delta:F1} ms over {seconds:F2} s one-core={delta / seconds / 10:F2}% allocated={allocated} bytes session-dwm={usage}");
         }
         Measure("ready");
         controller.Set(target, 50);
@@ -64,6 +79,22 @@ internal static partial class Program
         Measure("paused");
         controller.Reset();
         Measure("reset");
+    }
+
+    private static Process? DesktopCompositor(int session)
+    {
+        Process? selected = null;
+        foreach (var process in Process.GetProcessesByName("dwm"))
+        {
+            try
+            {
+                if (selected == null && process.SessionId == session) selected = process;
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            { /* The runner may not expose a desktop compositor process. */ }
+            if (selected != process) process.Dispose();
+        }
+        return selected;
     }
 
     private static void Soak(bool boost)

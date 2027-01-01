@@ -144,6 +144,10 @@ jobs:
       - name: Same harness on 0.1.2 and candidate
         if: inputs.suite == 'compare'
         run: |
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion
+          Write-Host "Battery devices:" @(Get-CimInstance Win32_Battery).Count
+          $engines = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue)
+          Write-Host "GPU engine counters available:" $engines.Count
           foreach ($file in 'Program.cs','Latency.cs','Restore.cs','Stress.cs','Browsers.cs') {
             Copy-Item tests/$file previous/tests -Force
           }
