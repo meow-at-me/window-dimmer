@@ -574,6 +574,9 @@ jobs:
             dotnet run --project tests -c Release --no-build -- $suite
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+          # Keep the changed-content probe in the quick comparison as well.
+          # Draft builds run the corresponding strict checks before packaging.
+          dotnet run --project tests -c Release --no-build -- --probe --stamp
       - name: Stress test
         if: inputs.suite == 'stress'
         timeout-minutes: 6
