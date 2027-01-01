@@ -1,0 +1,345 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Forms = System.Windows.Forms;
+using static WindowDimmer.Native;
+
+namespace WindowDimmer.Tests;
+
+internal static partial class Program
+{
+    private sealed class CaptureUnavailable(string reason) : Exception(reason) { }
+
+    private sealed class CaptureMarks : Forms.Form
+    {
+        public int Sequence { get; set; }
+        protected override bool ShowWithoutActivation => true;
+
+        public CaptureMarks()
+        {
+            Text = "DimmerSource" + Guid.NewGuid().ToString("N");
+            AutoScaleMode = Forms.AutoScaleMode.None;
+            FormBorderStyle = Forms.FormBorderStyle.None;
+            DoubleBuffered = true;
+            TopMost = true;
+        }
+
+        protected override void OnPaint(Forms.PaintEventArgs e)
+        {
+            // Two guard stripes, two independent midtones and a four-bit
+            // challenge. A frozen stream cannot confirm a new challenge.
+            for (int i = 0; i < 8; i++)
+            {
+                int value = i switch
+                {
+                    0 => 0, 1 => 255, 2 => 96, 3 => 128,
+                    _ => ((Sequence >> (i - 4)) & 1) * 255
+                };
+                using var brush = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(value, value, value));
+                e.Graphics.FillRectangle(brush, i * ClientSize.Width / 8, 0, ClientSize.Width / 8, ClientSize.Height);
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct CaptureKey
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public ushort Key;
+        [FieldOffset(12)] public uint Flags;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
+    private static extern uint StartCaptureClick(uint count, [In] CaptureKey[] keys, int size);
+    [DllImport("user32.dll", EntryPoint = "FindWindowExW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern nint CaptureChild(nint parent, nint after, string name, string? caption);
+
+    // CI entry point: return BrowserCapture(). Exit 77 is an unverified
+    // environment, never a successful test. A failed comparison wins over 77.
+    private static int BrowserCapture()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("DIMMER_RUNNER") != "github-hosted" ||
+            Environment.GetEnvironmentVariable("RUNNER_OS") != "Windows" ||
+            !OperatingSystem.IsWindows() || !Environment.Is64BitProcess || !Environment.UserInteractive)
+            throw new InvalidOperationException("Browser capture is restricted to an interactive GitHub-hosted Windows VM.");
+
+        string chrome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            @"Google\Chrome\Application\chrome.exe");
+        if (!File.Exists(chrome) || Forms.Screen.AllScreens.Length != 1)
+        {
+            Console.WriteLine("UNVERIFIED Chrome and a single isolated monitor are required");
+            return 77;
+        }
+        int result = 0;
+        foreach (string surface in new[] { "window", "monitor" })
+        {
+            var folder = Directory.CreateTempSubdirectory("WindowDimmer-");
+            try
+            {
+                MeasureBrowserCapture(chrome, surface, folder);
+                Console.WriteLine($"PASS Chrome {surface} capture retained both source grays at 100/50/125/100%");
+            }
+            catch (CaptureUnavailable e)
+            {
+                Console.WriteLine($"UNVERIFIED Chrome {surface} capture {e.Message}");
+                if (result == 0) result = 77;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"FAIL Chrome {surface} capture {e.GetType().Name} {e.Message}");
+                result = 1;
+            }
+            finally { RemoveProfile(folder); }
+        }
+        return result;
+    }
+
+    private static void MeasureBrowserCapture(string chrome, string surface, DirectoryInfo folder)
+    {
+        var screen = Monitor(MonitorFromPoint(new Point(0, 0), 2)).Bounds;
+        if (screen.Width < 900 || screen.Height < 500)
+            throw new CaptureUnavailable("insufficient room for two disjoint windows");
+        using var backdrop = new Sample(screen.Left, screen.Top, "Synthetic background");
+        using var marks = new CaptureMarks();
+        using var controller = new Brightness();
+        if (!SetWindowPos(backdrop.Handle, Topmost, screen.Left, screen.Top, screen.Width, screen.Height, NoActivate))
+            throw new CaptureUnavailable("synthetic background could not be positioned");
+        marks.Show();
+        if (!SetWindowPos(marks.Handle, Topmost, screen.Left + 32, screen.Top + 110, 320, 176, NoActivate))
+            throw new CaptureUnavailable("source could not be positioned");
+        Pump(150);
+        var area = Frame(marks.Handle);
+        var target = new Target(marks.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(marks.Handle, out _));
+        string token = "DimmerProbe" + Guid.NewGuid().ToString("N");
+        string page = Path.Combine(folder.FullName, "probe.html");
+        File.WriteAllText(page, CapturePage(token, surface, area, screen));
+        int x = screen.Left + 390, y = screen.Top + 40;
+        int width = Math.Min(640, screen.Width - 410), height = Math.Min(420, screen.Height - 100);
+        // Chromium's test-only picker switches are defined in
+        // https://chromium.googlesource.com/chromium/src/+/lkgr/chrome/common/chrome_switches.h#138
+        // Keep transient activation, origin checks, the sandbox and display affinity intact.
+        var start = new ProcessStartInfo(chrome)
+        {
+            UseShellExecute = false,
+            ArgumentList =
+            {
+                "--user-data-dir=" + Path.Combine(folder.FullName, "profile"),
+                "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+                "--disable-background-mode", "--disable-sync",
+                $"--window-position={x},{y}", $"--window-size={width},{height}",
+                surface == "window" ? "--auto-select-window-capture-source-by-title=" + marks.Text
+                    : "--auto-select-screen-capture-source",
+                "--app=" + new Uri(page).AbsoluteUri
+            }
+        };
+        using var browser = Process.Start(start) ?? throw new CaptureUnavailable("Chrome did not start");
+        nint host = 0;
+        try
+        {
+            string[] Read(nint h)
+            {
+                GetWindowThreadProcessId(h, out var pid);
+                if (pid != browser.Id) return [];
+                var title = new StringBuilder(256);
+                GetWindowText(h, title, title.Capacity);
+                string text = title.ToString();
+                int at = text.IndexOf(token + "|", StringComparison.Ordinal);
+                return at < 0 ? [] : text[(at + token.Length + 1)..].Split('|');
+            }
+            bool Wait(Func<bool> condition, int milliseconds)
+            {
+                var timer = Stopwatch.StartNew();
+                do
+                {
+                    if (browser.HasExited) return false;
+                    Pump(20);
+                    if (condition()) return true;
+                } while (timer.ElapsedMilliseconds < milliseconds);
+                return false;
+            }
+            if (!Wait(() =>
+            {
+                EnumWindows((h, _) =>
+                {
+                    if (Read(h).Length == 0) return true;
+                    host = h;
+                    return false;
+                }, 0);
+                return host != 0;
+            }, 15000)) throw new CaptureUnavailable("local probe page unavailable");
+
+            SetWindowPos(host, Topmost, x, y, width, height, NoActivate | Show);
+            SetForegroundWindow(host);
+            bool Uncovered()
+            {
+                if (Forms.Screen.AllScreens.Length != 1 || !target.Alive || Frame(marks.Handle) != area ||
+                    Frame(host).Left <= area.Right) return false;
+                for (int i = 0; i < 8; i++)
+                {
+                    var p = new Point(area.Left + (2 * i + 1) * area.Width / 16, area.Top + area.Height / 2);
+                    if (WindowFromPoint(p) != marks.Handle) return false;
+                }
+                return true;
+            }
+            // Activate only our freshly loaded local page's focused button. No
+            // clicks or keystrokes are sent to a browser picker or permission UI.
+            if (!Wait(() => Read(host) is ["ready", ..] && GetForegroundWindow() == host, 6000) ||
+                !Uncovered() || Read(host) is not ["ready", ..] || GetForegroundWindow() != host)
+                throw new CaptureUnavailable("focused local button or unobstructed markers unavailable");
+            if (StartCaptureClick(2, [new() { Type = 1, Key = 0x0D }, new() { Type = 1, Key = 0x0D, Flags = 2 }],
+                Marshal.SizeOf<CaptureKey>()) != 2) throw new CaptureUnavailable("button activation unavailable");
+
+            int referenceA = 0, referenceB = 0;
+            void Observe(int level, int sequence)
+            {
+                marks.Sequence = sequence;
+                marks.Refresh();
+                bool received = Wait(() =>
+                {
+                    string[] status = Read(host);
+                    if (status is ["unavailable", ..])
+                        throw new CaptureUnavailable("picker, secure context or requested display surface unavailable");
+                    if (status is ["error", ..]) throw new InvalidOperationException("Captured marker changed or stream stopped");
+                    if (status is not ["sample", var tag, var first, var second, ..] ||
+                        !int.TryParse(tag, out int current) || current != sequence ||
+                        !int.TryParse(first, out int a) || !int.TryParse(second, out int b)) return false;
+                    if (!Uncovered()) throw new CaptureUnavailable("source geometry or visibility changed");
+                    if (sequence == 0) (referenceA, referenceB) = (a, b);
+                    if (Math.Abs(a - 96) > 4 || Math.Abs(b - 128) > 4 ||
+                        Math.Abs(a - referenceA) > 4 || Math.Abs(b - referenceB) > 4)
+                        throw new InvalidOperationException($"Wrong captured grays at {level}% challenge {sequence}");
+                    Console.WriteLine($"CAPTURE {surface} level={level}% challenge={sequence} gray96={a} gray128={b}");
+                    return true;
+                }, sequence == 0 ? 12000 : 2500);
+                if (!received && sequence == 0) throw new CaptureUnavailable("no verified initial marker");
+                if (!received) throw new TimeoutException($"Stale {surface} capture at {level}% challenge {sequence}");
+            }
+            Observe(100, 0);
+            controller.Prepare();
+            int sequence = 0;
+            foreach (int level in new[] { 100, 50, 125, 100 })
+            {
+                controller.Set(target, level);
+                Pump(200);
+                for (int i = 0; i < 3; i++)
+                {
+                    nint layer = controller.Overlay(target);
+                    if (level == 100) Check(layer == 0, "unadjusted source");
+                    else
+                    {
+                        CheckLayer(layer, level, "protected source overlay");
+                        if (GetWindow(marks.Handle, Prev) != layer || !GetWindowRect(layer, out var bounds) ||
+                            bounds != area || (level > 100) != IsWindowVisible(CaptureChild(layer, 0, "Magnifier", null)))
+                            throw new InvalidOperationException("Wrong overlay placement or local brightness mode");
+                    }
+                    Check(GetWindowDisplayAffinity(marks.Handle, out var mode) && mode == 0,
+                        "the synthetic source remains capturable");
+                    Observe(level, ++sequence);
+                }
+            }
+        }
+        finally
+        {
+            if (host != 0 && GetWindowThreadProcessId(host, out var pid) != 0 && pid == browser.Id)
+                PostMessage(host, 0x10, 0, 0);
+            WaitForTestApp(browser);
+        }
+    }
+
+    private static string CapturePage(string token, string surface, Rect area, Rect screen)
+    {
+        Rect source = surface == "window" ? area : screen;
+        string nonce = Guid.NewGuid().ToString("N");
+        return $$$"""
+            <!doctype html><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{{nonce}}}'; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+            <title>{{{token}}}|loading|</title>
+            <button autofocus>Check synthetic markers</button>
+            <script nonce="{{{nonce}}}">
+            const button = document.querySelector('button')
+            const report = (...parts) => document.title = '{{{token}}}|' + parts.join('|') + '|'
+            let started = false, stream, timer, armed = false, done = false, lastTag = 0
+            function stop(reason) {
+              if (done) return
+              done = true
+              clearInterval(timer)
+              if (stream) for (const t of stream.getTracks()) t.stop()
+              if (reason) report(reason)
+            }
+            function ready() {
+              if (started) return
+              button.focus()
+              report(document.hasFocus() && document.activeElement === button ? 'ready' : 'loading')
+            }
+            addEventListener('focus', ready)
+            addEventListener('pagehide', () => stop())
+            ready()
+            button.addEventListener('click', async event => {
+              started = true
+              report('selecting')
+              const surface = '{{{surface}}}'
+              try {
+                if (!event.isTrusted || !navigator.userActivation.isActive || !isSecureContext ||
+                    !navigator.mediaDevices?.getDisplayMedia) return stop('unavailable')
+                stream = await navigator.mediaDevices.getDisplayMedia({
+                  audio: false, video: {displaySurface: surface}, selfBrowserSurface: 'exclude',
+                  monitorTypeSurfaces: surface === 'window' ? 'exclude' : 'include', surfaceSwitching: 'exclude'
+                })
+                const [track] = stream.getVideoTracks()
+                if (!track || track.getSettings().displaySurface !== surface || stream.getAudioTracks().length)
+                  return stop('unavailable')
+                track.onended = () => stop(armed ? 'error' : 'unavailable')
+                const v = document.createElement('video')
+                v.muted = true
+                v.srcObject = stream
+                await v.play()
+                // Read only eight individual points in the synthetic stripes.
+                // Never insert video into the document, retain frames or transmit media.
+                const c = document.createElement('canvas')
+                c.width = 8
+                c.height = 1
+                const g = c.getContext('2d', {willReadFrequently:true})
+                timer = setInterval(() => {
+                  try {
+                    if (done || v.readyState < 2) return
+                    if (track.getSettings().displaySurface !== surface) return stop('error')
+                    const sx = v.videoWidth / {{{source.Width}}}, sy = v.videoHeight / {{{source.Height}}}
+                    if (Math.abs(sx / sy - 1) > .02) return stop(armed ? 'error' : 'unavailable')
+                    for (let i = 0; i < 8; i++) {
+                      const x = {{{area.Left - source.Left}}} + (i + .5) * {{{area.Width}}} / 8
+                      const y = {{{area.Top - source.Top}}} + {{{area.Height}}} / 2
+                      g.drawImage(v, Math.floor(x*sx), Math.floor(y*sy), 1, 1, i, 0, 1, 1)
+                    }
+                    const pixels = g.getImageData(0,0,8,1).data
+                    let ok = true, tag = 0
+                    for (let i = 0; i < 8; i++) {
+                      const r = pixels[4*i]
+                      if (Math.abs(r-pixels[4*i+1]) > 4 || Math.abs(r-pixels[4*i+2]) > 4) ok = false
+                      if (i === 0 && r > 4 || i === 1 && r < 251) ok = false
+                      if (i >= 4) {
+                        if (r >= 251) tag |= 1 << (i-4)
+                        else if (r > 4) ok = false
+                      }
+                    }
+                    const a = pixels[8], b = pixels[12]
+                    if (Math.abs(a - 96) > 4 || Math.abs(b - 128) > 4) ok = false
+                    if (!ok || !armed && tag !== 0) {
+                      if (armed) stop('error')
+                      return
+                    }
+                    armed = true
+                    if (tag < lastTag || tag > lastTag + 1) return stop('error')
+                    lastTag = tag
+                    report('sample', tag, a, b)
+                    if (tag === 12) stop()
+                  } catch { stop(armed ? 'error' : 'unavailable') }
+                }, 40)
+              } catch { stop('unavailable') }
+            }, {once:true})
+            </script>
+            """;
+    }
+}

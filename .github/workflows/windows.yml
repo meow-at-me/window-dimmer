@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -208,6 +208,18 @@ jobs:
             dotnet tests/bin/Release/net10.0-windows/WindowDimmer.Tests.dll --live-input
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Verify synthetic colors in local browser capture
+        if: inputs.suite == 'sharing'
+        timeout-minutes: 5
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: |
+          Copy-Item experiments/qa/BrowserCapture.cs tests
+          $entry = 'if (args.Contains("--latency-target"))'
+          $code = Get-Content tests/Program.cs -Raw
+          if (!$code.Contains($entry)) { throw 'Test entry point changed' }
+          $code.Replace($entry, 'if (args.Contains("--browser-capture")) return BrowserCapture(); ' + $entry) | Set-Content tests/Program.cs
+          dotnet run --project tests -c Release -- --browser-capture
       - name: Separate first and repeated boost costs
         if: inputs.suite == 'trace'
         env:
