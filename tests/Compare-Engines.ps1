@@ -1,9 +1,10 @@
 # The test fixture owns this entire disposable desktop. Never run it on a user's session.
-param([switch] $Tuning)
+param([switch] $Tuning, [switch] $Repaint)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
 if ($Tuning) { $variants = 'control','sized','reverse','slow','automatic' }
+if ($Repaint) { $variants = 'control','pulse','deferred' }
 $bad = [Collections.Generic.HashSet[string]]::new()
 $built = @{}
 function New-RendererBuild([string] $variant) {
@@ -19,7 +20,12 @@ function New-RendererBuild([string] $variant) {
     if ($variant -in 'mag','dwm','pulse') {
         Copy-Item "experiments/graphics/$variant/Lightness.cs" "$base/src/" -Force
     }
-    if ($variant -in 'mag','dwm') {
+    if ($variant -eq 'deferred') {
+        Copy-Item 'experiments/graphics/pulse/Lightness.cs' "$base/src/" -Force
+        git apply --ignore-space-change --directory=$base experiments/graphics/deferred/timer.patch
+        if ($LASTEXITCODE) { throw 'Timer patch did not match' }
+    }
+    if ($variant -in 'mag','dwm','deferred') {
         $file = "$base/src/Shade.cs"
         $text = Get-Content $file -Raw
         $new = if ($variant -eq 'dwm') {
@@ -85,7 +91,9 @@ foreach ($pass in 1,2) {
     if ($pass -eq 2) { [array]::Reverse($variants) }
     foreach ($name in $variants) {
         if (!$built.ContainsKey($name)) { continue }
-        $tests = if ($Tuning -and $pass -eq 1) { '--redraw','--latency','--capture --text','--power' }
+        $tests = if ($Repaint -and $pass -eq 1) { '--probe --strict','--restore','--redraw','--capture --text','--focus','--backlog' }
+                 elseif ($Repaint) { '--probe --strict','--restore','--latency' }
+                 elseif ($Tuning -and $pass -eq 1) { '--redraw','--latency','--capture --text','--power' }
                  elseif ($Tuning) { '--latency','--redraw','--probe --strict' }
                  elseif ($pass -eq 1) { '--probe --strict','--restore','--capture --text','--focus','--latency' }
                  else { '--probe --strict','--restore' }

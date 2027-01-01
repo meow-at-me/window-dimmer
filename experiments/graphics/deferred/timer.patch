@@ -1,0 +1,49 @@
+diff --git a/src/Lightness.cs b/src/Lightness.cs
+index 949c0c7..35db10c 100644
+--- a/src/Lightness.cs
++++ b/src/Lightness.cs
+@@ -41,7 +41,7 @@ internal sealed class Lightness : IDisposable
+     private RegisteredWaitHandle? _wait;
+     private int _generation;
+     private Rect _frame;
+-    private bool _disposed;
++    private bool _pendingResume, _disposed;
+
+     internal static bool Prepare()
+     {
+@@ -100,12 +100,25 @@ internal sealed class Lightness : IDisposable
+         if (moved || !_redraw.IsEnabled)
+         {
+             InvalidateRect(_control, 0, false);
+-            _redraw.Start();
+-            if (restoring && !_timer.SafeWaitHandle.IsInvalid) Arm(++_generation, 0);
++            // The host is still hidden on a warm restore. Keep the normal
++            // invalidation, but do not register timers on the path to Show.
++            if (restoring && !IsWindowVisible(_host)) _pendingResume = true;
++            else _redraw.Start();
+         }
+         return true;
+     }
+
++    // Called synchronously by Shade after a successful SetWindowPos with
++    // SWP_SHOWWINDOW. A failed placement, hide or reset cancels the pending start.
++    public void Present()
++    {
++        if (!_pendingResume || _disposed) return;
++        _pendingResume = false;
++        if (!IsWindowVisible(_host) || GetAncestor(_control, 1) != _host) return;
++        _redraw.Start();
++        if (!_timer.SafeWaitHandle.IsInvalid) Arm(++_generation, 0);
++    }
++
+     private void Arm(int generation, int attempt)
+     {
+         // Relative units are 100 ns. Nominal offsets from resume are
+@@ -136,6 +149,7 @@ internal sealed class Lightness : IDisposable
+
+     public void Stop()
+     {
++        _pendingResume = false;
+         _redraw.Stop();
+         ++_generation;
+         if (_wait == null) return;
