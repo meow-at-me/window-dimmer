@@ -18,11 +18,23 @@ internal static partial class Program
             throw new InvalidOperationException("Requires an isolated hosted Windows runner");
         _ = System.Windows.Application.Current ?? new System.Windows.Application
             { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-        using var controller = new Brightness();
+        bool lifecycle = Environment.GetCommandLineArgs().Contains("--lifecycle");
+        bool rejectNextHidden = false;
+        nint denied = 0;
+        using var controller = !lifecycle ? new Brightness() : new Brightness(h =>
+        {
+            // Always apply the real protection first. Only simulate a negative
+            // result on a hidden layer before it would be shown.
+            if (!ExcludeOwnLayer(h)) return false;
+            if (!rejectNextHidden || IsWindowVisible(h)) return true;
+            rejectNextHidden = false;
+            denied = h;
+            return false;
+        });
         using var fixture = new Sample(15, 90, "Keyboard source");
         var target = new Target(fixture.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(fixture.Handle, out _));
-        var panel = new DimmerPanel(controller, new Settings(),
-            () => [new WindowItem(target, "Keyboard source", "Editor", null)]);
+        List<WindowItem> rows = [new WindowItem(target, "Keyboard source", "Editor", null)];
+        var panel = new DimmerPanel(controller, new Settings(), () => [.. rows]);
         try
         {
             controller.Prepare();
@@ -95,6 +107,108 @@ internal static partial class Program
                 if (level != 100) CheckLayer(controller.Overlay(target), level, "keyboard adjustment layer");
             }
             Check(failures == 0, $"all WebView2 key bursts complete, failures={failures}");
+            if (!lifecycle) return;
+
+            using var other = new Sample(315, 90, "Second source");
+            var second = new Target(other.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(other.Handle, out _));
+            rows.Add(new WindowItem(second, "Second source", "Editor", null));
+            // Observe actual host replies without replacing either side of the bridge.
+            Eval("""
+                window.life = {ack:-1, ids:[], empty:-1, ordered:true, replies:0}
+                window.chrome.webview.addEventListener("message", ({data}) => {
+                  if (!Number.isSafeInteger(data.ack) || data.ack < life.ack) life.ordered = false
+                  life.ack = data.ack
+                  life.replies++
+                  if (data.windows !== null) life.ids = data.windows.map(row => row.id)
+                  else if (!Object.keys(data.levels).length) life.empty = data.ack
+                })
+                life.key = (i, key) => {
+                  const thumb = document.querySelectorAll('[role=slider]')[i]
+                  thumb.focus()
+                  for (const type of ['keydown','keyup'])
+                    thumb.dispatchEvent(new KeyboardEvent(type, {key, bubbles:true, cancelable:true}))
+                }
+                life.reset = () => document.querySelector('button[aria-label^="Reset "]').click()
+                life.ok = (ack,a,b) => {
+                  const rows = document.querySelectorAll('li')
+                  return life.ordered && life.ack === ack && rows.length === 2 &&
+                    [a,b].every((v,i) => rows[i].querySelector('[role=slider]').getAttribute('aria-valuenow') === String(v)
+                      && rows[i].querySelector('button[aria-label^="Reset "]').textContent === v + '%')
+                }
+                """);
+            controller.Reset();
+            panel.Reload();
+            Until(() => Eval("life.ids.length === 2 && life.ack > 0") == "true");
+            long ack = long.Parse(Eval("life.ack"));
+            var oldIds = JsonSerializer.Deserialize<long[]>(Eval("life.ids"))!;
+            void Verify(int a, int b, bool warning = false)
+            {
+                string condition = $"life.ok({ack},{a},{b})";
+                Console.WriteLine($"LIFECYCLE expecting {a}/{b} ack={ack} capture-warning={warning}");
+                Until(() => Eval(condition) == "true");
+                Pump(100);
+                string text = controller.Warning;
+                Check(Eval(condition) == "true" && controller.Level(target) == a && controller.Level(second) == b &&
+                    (warning ? text.Contains("exclude") && text.Contains("capture") : text.Length == 0) &&
+                    Eval($"(document.querySelector('[role=alert]')?.textContent ?? '') === {JsonSerializer.Serialize(text)}") == "true",
+                    $"LIFECYCLE host and both controls {a}/{b} ack={ack} capture-warning={warning}");
+                foreach (var (window, level) in new[] { (target, a), (second, b) })
+                {
+                    if (level == 100) Check(controller.Overlay(window) == 0, "no assigned layer at 100%");
+                    else CheckLayer(controller.Overlay(window), level, "lifecycle layer");
+                }
+            }
+            void Edit(string code, params int[] expected)
+            {
+                commands.Clear();
+                Eval(code);
+                Until(() => commands.Count >= expected.Length);
+                Check(commands.SequenceEqual(expected), $"LIFECYCLE commands {string.Join(',', commands)}");
+                ack += expected.Length;
+            }
+            Verify(100, 100);
+            Edit("life.replies=0; life.key(0,'ArrowRight'); life.key(1,'ArrowLeft')", 105, 95);
+            Verify(105, 95);
+            Console.WriteLine("LIFECYCLE two-row replies=" + Eval("life.replies"));
+            Edit("life.reset()", 100);
+            Verify(100, 95);
+            Edit("life.replies=0; life.empty=-1; life.key(0,'ArrowRight'); life.reset()", 105, 100);
+            Verify(100, 95);
+            Console.WriteLine("LIFECYCLE rapid return " + Eval("({replies:life.replies, empty:life.empty===life.ack})"));
+            // An unchanged reset requires an acknowledgement with no changed rows.
+            Edit("life.empty=-1; life.reset()", 100);
+            Verify(100, 95);
+            Check(Eval("life.empty") == ack.ToString(), "empty delta acknowledged the unchanged reset");
+            controller.Set(target, 75);
+            Verify(75, 95);
+            controller.Set(target, 100);
+            Verify(100, 95);
+            rejectNextHidden = true;
+            Edit("life.key(0,'ArrowRight')", 105);
+            Verify(100, 95, warning: true);
+            Check(denied != 0 && !IsWindowVisible(denied), "rejected hidden layer was discarded");
+            controller.Set(target, 85);
+            Verify(85, 95);
+
+            panel.Hide();
+            Pump(150);
+            Check(!panel.IsVisible, "panel hidden during the external change");
+            controller.Set(target, 70);
+            panel.Open();
+            Check(panel.IsVisible && panel.Web != null, "panel visible after quick reopen");
+            Until(() => panel.Ready && Eval($"life.ids.length === 2 && !life.ids.some(id => [{oldIds[0]},{oldIds[1]}].includes(id))") == "true");
+            Verify(70, 95);
+            // Send a fresh sequence with an expired ID. The next real key uses
+            // that same sequence, proving stale ID rejection did not consume it.
+            commands.Clear();
+            Eval($"window.chrome.webview.postMessage({{action:'level',id:{oldIds[0]},value:45,seq:{ack + 1}}})");
+            Until(() => commands.Count > 0);
+            Check(commands.SequenceEqual(new[] { 45 }), "stale row command reached the real host");
+            Verify(70, 95);
+            Edit("life.key(0,'ArrowRight')", 75);
+            Verify(75, 95);
+            controller.Reset();
+            Verify(100, 100);
         }
         finally { panel.Close(); }
     }

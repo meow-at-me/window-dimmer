@@ -124,13 +124,13 @@ internal static partial class Program
             }
 
             nint primary = 0, secondary = 0;
-            void Measure(string phase, bool wheel, bool restore)
+            void Measure(string phase, bool wheel, bool restore, bool unicode = false)
             {
                 const int steps = 40, period = 200;
                 field.Clear();
                 var expected = new StringBuilder();
                 var random = new Random(819);
-                const string alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+                string alphabet = unicode ? "한글입력창밝기화면전환테스트" : "abcdefghijklmnopqrstuvwxyz0123456789";
                 var pending = new Queue<long>();
                 List<double> text = [], changes = [], hides = [], shows = [];
                 bool extra = false;
@@ -166,7 +166,11 @@ internal static partial class Program
                                 char c = alphabet[random.Next(alphabet.Length)];
                                 int vk = char.ToUpperInvariant(c);
                                 pending.Enqueue(Stopwatch.GetTimestamp());
-                                send([Key(vk), Key(vk, true)]);
+                                // KEYEVENTF_UNICODE delivers precomposed syllables to the
+                                // isolated editor. This does not exercise IME composition.
+                                if (unicode) send([new() { Type = 1, Scan = c, KeyFlags = 4 },
+                                    new() { Type = 1, Scan = c, KeyFlags = 6 }]);
+                                else send([Key(vk), Key(vk, true)]);
                                 expected.Append(c);
                                 sentCount++;
                                 nextCharacter += 100;
@@ -257,6 +261,7 @@ internal static partial class Program
             Check(primary != secondary, "independent protected layers");
             Measure("wheel", true, false);
             Measure("wheel and restore", true, true);
+            Measure("Hangul during restore", true, true, unicode: true);
             Burst();
             Check(Protected(primary) && Protected(secondary) && Boost(a, primary, 120) && Boost(b, secondary, 125),
                 "both initial levels and capture exclusions survive nonactivating restores");

@@ -19,6 +19,7 @@ internal static partial class Program
     {
         [FieldOffset(0)] public uint Type;
         [FieldOffset(8)] public ushort VirtualKey;
+        [FieldOffset(10)] public ushort Scan;
         [FieldOffset(12)] public uint KeyFlags;
         [FieldOffset(16)] public int WheelDelta;
         [FieldOffset(20)] public uint MouseFlags;
