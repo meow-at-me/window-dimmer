@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -115,6 +115,7 @@ jobs:
           ${{ fromJSON(inputs.suite == 'soak' && '["dim","boost"]'
            || inputs.suite == 'live' && '["default","shift-ctrl","unbound-ctrl"]'
            || inputs.suite == 'sharing' && '["window","monitor"]'
+           || inputs.suite == 'sliders' && '["keys","drag","delay"]'
            || (inputs.suite == 'uncover' || inputs.suite == 'keyed') && '["black","gray"]'
            || inputs.suite == 'menu' && '["shift-alt","alt-shift","unbound"]'
            || '["normal"]') }}
@@ -286,6 +287,12 @@ jobs:
           if (!$code.Contains($entry)) { throw 'Test entry point changed' }
           $code.Replace($entry, 'if (args.Contains("--panel-keys")) { PanelKeys(); return 0; } ' + $entry) | Set-Content tests/Program.cs
           dotnet run --project tests -c Release -- --panel-keys
+      - name: Compare slider interaction with delayed and native responses
+        if: inputs.suite == 'sliders'
+        timeout-minutes: 12
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: .\tests\Compare-Sliders.ps1 -Stage ${{ matrix.mode }}
       - name: Compare WebView2 and native WPF controls
         if: inputs.suite == 'panels'
         env:
