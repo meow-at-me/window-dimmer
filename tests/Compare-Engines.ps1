@@ -47,7 +47,8 @@ function New-RendererBuild([string] $variant) {
     $base = "artifacts/variants/$variant"
     foreach ($sub in 'src','tests','docs','ui/dist') {
         $dir = New-Item -ItemType Directory -Path "$base/$sub" -Force
-        Get-ChildItem -LiteralPath $sub -File | Copy-Item -Destination $dir.FullName
+        $sourceDir = if ($IdleCost -and $variant -eq 'baseline' -and $sub -eq 'src') { 'previous/src' } else { $sub }
+        Get-ChildItem -LiteralPath $sourceDir -File | Copy-Item -Destination $dir.FullName
     }
     if ($variant -in 'events','nexttick','bounded') {
         $patch = if ($variant -eq 'events') { 'experiments/events/restore.patch' }
@@ -184,9 +185,6 @@ function New-RendererBuild([string] $variant) {
         if ($variant -ne 'combined') { Set-IndicatorTrial -Base $base -Variant $variant }
     }
     if ($IdleCost -and $variant -eq 'baseline') {
-        foreach ($file in 'Brightness.cs','DimmerPanel.cs','Shortcuts.cs','WindowCatalog.cs') {
-            Copy-Item "previous/src/$file" "$base/src/" -Force
-        }
         Copy-Item previous/tests/Edges.cs "$base/tests/" -Force
     }
     if ($NativeClock -or $MultiClock -or $IdleCost) {

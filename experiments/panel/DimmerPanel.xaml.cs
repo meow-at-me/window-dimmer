@@ -20,7 +20,7 @@ namespace WindowDimmer;
 
 internal sealed partial class DimmerPanel : Window
 {
-    private readonly Brightness _brightness;
+    private readonly IPanelBrightness _brightness;
     private readonly Settings _settings;
     private readonly Func<List<WindowItem>> _windows;
     private readonly string? _preferencesFile;
@@ -36,7 +36,7 @@ internal sealed partial class DimmerPanel : Window
     internal event Action? ExitRequested;
 
     // Keep the host's constructor contract. No browser needs preloading on launch.
-    internal DimmerPanel(Brightness brightness, Settings settings, Func<List<WindowItem>>? windows = null,
+    internal DimmerPanel(IPanelBrightness brightness, Settings settings, Func<List<WindowItem>>? windows = null,
         string? preferencesFile = null, bool openAtStartup = false)
     {
         _brightness = brightness;
@@ -62,6 +62,7 @@ internal sealed partial class DimmerPanel : Window
         Choices(Themes, Enum.GetValues<Appearance>(), settings.Theme, a => a.ToString(), theme =>
         {
             settings.Theme = theme;
+            SettingsChanged?.Invoke();
             ApplyAppearance();
         });
         Choices(WheelKeys, Settings.Choices, settings.Wheel, Settings.Label, value =>
@@ -173,6 +174,7 @@ internal sealed partial class DimmerPanel : Window
         if (box == Indicator && value != _settings.ShowLevel)
         {
             _settings.ShowLevel = value;
+            SettingsChanged?.Invoke();
             Save();
         }
         else if (box == SignIn)

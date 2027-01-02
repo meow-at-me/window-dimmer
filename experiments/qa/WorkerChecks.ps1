@@ -1,4 +1,4 @@
-# Apply after Set-WorkerTrial in a separate test checkout. Never publish this build.
+# Run only in a separate test checkout. Never publish the fault injection build.
 function Get-WorkerCheckRoot([string]$Base) {
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
         $env:RUNNER_OS -ne 'Windows' -or !$env:GITHUB_WORKSPACE) { throw 'Hosted Windows only' }

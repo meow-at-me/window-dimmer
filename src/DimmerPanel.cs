@@ -20,7 +20,7 @@ namespace WindowDimmer;
 // can send a small set of commands for the windows in the current panel only.
 internal sealed class DimmerPanel : Window
 {
-    private readonly Brightness _brightness;
+    private readonly IPanelBrightness _brightness;
     private readonly Settings _settings;
     private readonly Func<List<WindowItem>> _windows;
     private readonly string? _preferencesFile;
@@ -58,7 +58,7 @@ internal sealed class DimmerPanel : Window
     internal CoreWebView2? Web => _browser?.CoreWebView2;
     internal bool Ready => _ready;
 
-    public DimmerPanel(Brightness brightness, Settings settings, Func<List<WindowItem>>? windows = null,
+    public DimmerPanel(IPanelBrightness brightness, Settings settings, Func<List<WindowItem>>? windows = null,
         string? preferencesFile = null, Func<Task<CoreWebView2Environment>>? environment = null,
         TimeSpan? loadTimeout = null, bool openAtStartup = false)
     {
@@ -473,7 +473,6 @@ internal sealed class DimmerPanel : Window
                 if (options.Length != 1) return;
                 if (cmd.action == "wheel") _settings.Wheel = options[0];
                 else _settings.Keys = options[0];
-                SettingsChanged?.Invoke();
                 break;
             case "indicator": _settings.ShowLevel = cmd.value == 1; break;
             case "login":
@@ -483,6 +482,7 @@ internal sealed class DimmerPanel : Window
                 return;
             default: return;
         }
+        SettingsChanged?.Invoke();
         const string saveError = "Unable to save settings. Changes will last until you quit.";
         if (!_settings.Save(_preferencesFile)) Warn(saveError);
         else if (_warning == saveError) Warn(_brightness.Warning);

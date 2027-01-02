@@ -110,7 +110,7 @@ diff --git a/src/Brightness.cs b/src/Brightness.cs
 +        if (reuse) Release(shade, brief ? target : default);
          else shade.Dispose();
          if (Count == 0) StopTracking();
-         Changed?.Invoke();
+         Notify();
 @@ -241,6 +275,7 @@
      public void Reset()
      {

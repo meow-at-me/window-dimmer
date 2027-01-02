@@ -6,7 +6,7 @@ using static WindowDimmer.Native;
 
 namespace WindowDimmer;
 
-internal sealed class Brightness : IDisposable
+internal sealed class Brightness : IPanelBrightness
 {
     internal const int Maximum = 150;
     private static readonly TimeSpan ActiveInterval = TimeSpan.FromMilliseconds(260);
@@ -37,6 +37,20 @@ internal sealed class Brightness : IDisposable
     }
 
     public int Level(Target target) => _shades.TryGetValue(target, out var shade) ? shade.Level : 100;
+    internal event Action<Target>? WorkerChanged;
+
+    private void Notify(Target edited = default)
+    {
+        WorkerChanged?.Invoke(edited);
+        Changed?.Invoke();
+    }
+
+    internal void CopyLevels(Dictionary<Target, int> levels)
+    {
+        _dispatcher.VerifyAccess();
+        levels.Clear();
+        foreach (var (target, shade) in _shades) levels.Add(target, shade.Level);
+    }
     internal nint Overlay(Target target) => _shades.TryGetValue(target, out var shade) ? shade.Handle : 0;
 
     // Creating the native color control can take several hundred milliseconds.
@@ -110,7 +124,7 @@ internal sealed class Brightness : IDisposable
             return;
         }
         if (Warning.Length != 0) Warn("");
-        Changed?.Invoke();
+        Notify(target);
     }
 
     private void Warn(string message)
@@ -142,7 +156,7 @@ internal sealed class Brightness : IDisposable
             foreach (var layer in _shades.Values)
                 if (IsWindowVisible(layer.Handle)) { _repair.Interval = ActiveInterval; break; }
         }
-        Changed?.Invoke();
+        Notify();
     }
 
     private void StartTracking()
@@ -261,7 +275,7 @@ internal sealed class Brightness : IDisposable
         if (reuse) Release(shade);
         else shade.Dispose();
         if (Count == 0) StopTracking();
-        Changed?.Invoke();
+        Notify();
     }
 
     private void StopTracking()
@@ -281,7 +295,7 @@ internal sealed class Brightness : IDisposable
         Paused = false;
         _repair.Interval = ActiveInterval;
         if (Warning.Length != 0) Warn("");
-        Changed?.Invoke();
+        Notify();
     }
 
     public void Dispose()

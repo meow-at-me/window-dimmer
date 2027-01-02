@@ -12,10 +12,8 @@ public partial class App : Application
     private EventWaitHandle? _activate;
     private RegisteredWaitHandle? _wait;
     private Settings _settings = null!;
-    private Brightness _brightness = null!;
-    private Shortcuts _input = null!;
+    private WorkerBrightness _brightness = null!;
     private DimmerPanel? _panel;
-    private LevelPopup? _popup;
     private Forms.NotifyIcon _tray = null!;
     private Forms.ToolStripMenuItem _pause = null!;
     private bool _paused;
@@ -39,23 +37,14 @@ public partial class App : Application
         }
 
         _settings = Settings.Load();
-        _brightness = new Brightness();
-        if (!background) CreatePanel();
-        _input = new Shortcuts(Change);
+        _brightness = new WorkerBrightness();
         _brightness.Changed += UpdateTray;
         CreateTray();
-        _brightness.Error += OnDimmingError;
         Configure();
+        if (!background) CreatePanel();
         _wait = ThreadPool.RegisterWaitForSingleObject(_activate, (_, _) =>
             Dispatcher.BeginInvoke(() => { if (!_exiting) OpenPanel(); }), null, Timeout.Infinite, false);
         if (!background) OpenPanel();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
-        {
-            if (_exiting) return;
-            if (_settings.ShowLevel && (_settings.Keys != Mods.None || _settings.Wheel != Mods.None))
-                (_popup ??= new()).Prepare(_settings.Theme);
-            _brightness.Prepare();
-        });
     }
 
     private void CreatePanel()
@@ -65,6 +54,7 @@ public partial class App : Application
         MainWindow = panel;
         panel.SettingsChanged += Configure;
         panel.ExitRequested += Quit;
+        Configure();
         panel.Closing += (_, args) =>
         {
             if (_exiting) return;
@@ -78,12 +68,8 @@ public partial class App : Application
         // The first panel can take time to construct. The user may have
         // switched to a different window before it is ready to activate.
         nint foreground = fromTray ? Native.GetForegroundWindow() : 0;
-        if (_panel == null)
-        {
-            CreatePanel();
-            _panel!.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);
-        }
-        _panel.Open(foreground);
+        if (_panel == null) CreatePanel();
+        _panel!.Open(foreground);
     }
 
     private void CreateTray()
@@ -115,22 +101,8 @@ public partial class App : Application
 
     private void Configure()
     {
-        _input.Configure(_settings, _brightness.Paused);
-        _panel?.ShortcutStatus(_input.KeyboardReady, _input.MouseReady);
-    }
-
-    private void Change(Target target, int delta)
-    {
-        if (_brightness.Paused || !target.Alive || _exiting) return;
-        _brightness.Set(target, delta == 0 ? 100 : _brightness.Level(target) + delta);
-        if (_settings.ShowLevel && _brightness.Warning.Length == 0)
-            (_popup ??= new()).Display(target, _brightness.Level(target), _settings.Theme);
-    }
-
-    private void OnDimmingError(string message)
-    {
-        if (message.Length != 0) _popup?.Dismiss();
-        UpdateTray();
+        var (keys, wheel) = _brightness.Configure(_settings);
+        _panel?.ShortcutStatus(keys, wheel);
     }
 
     private void UpdateTray()
@@ -141,7 +113,6 @@ public partial class App : Application
         if (_paused != _brightness.Paused)
         {
             _paused = _brightness.Paused;
-            _popup?.Dismiss();
             Configure();
         }
         _pause.Text = _paused ? "Resume dimming" : "Pause dimming";
@@ -160,21 +131,24 @@ public partial class App : Application
         _exiting = true;
         _wait?.Unregister(null);
         _activate?.Dispose();
-        _input?.Dispose();
-        _popup?.Close();
-        if (_brightness != null)
+        try
         {
-            _brightness.Changed -= UpdateTray;
-            _brightness.Error -= OnDimmingError;
-            _brightness.Dispose();
+            if (_brightness != null)
+            {
+                _brightness.Changed -= UpdateTray;
+                _brightness.Dispose();
+            }
         }
-        if (_tray != null)
+        finally
         {
-            _tray.Visible = false;
-            _tray.ContextMenuStrip?.Dispose();
-            _tray.Icon?.Dispose();
-            _tray.Dispose();
+            if (_tray != null)
+            {
+                _tray.Visible = false;
+                _tray.ContextMenuStrip?.Dispose();
+                _tray.Icon?.Dispose();
+                _tray.Dispose();
+            }
+            base.OnExit(e);
         }
-        base.OnExit(e);
     }
 }

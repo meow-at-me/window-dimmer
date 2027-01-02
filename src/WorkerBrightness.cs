@@ -9,8 +9,8 @@ using System.Windows.Threading;
 
 namespace WindowDimmer;
 
-// Both panels use this surface. Direct launches and the original test fixtures
-// still construct Brightness on their own dispatcher.
+// Both panels read a consistent view on the UI thread. The native controller
+// and the worker adapter implement the same commands for integration tests.
 internal interface IPanelBrightness : IDisposable
 {
     event Action? Changed;
@@ -24,24 +24,8 @@ internal interface IPanelBrightness : IDisposable
     void Reset();
 }
 
-internal sealed partial class Brightness
-{
-    internal event Action<Target>? WorkerChanged;
-
-    private void Notify(Target edited = default)
-    {
-        WorkerChanged?.Invoke(edited);
-        Changed?.Invoke();
-    }
-
-    internal void CopyLevels(Dictionary<Target, int> levels)
-    {
-        _dispatcher.VerifyAccess();
-        levels.Clear();
-        foreach (var (target, shade) in _shades) levels.Add(target, shade.Level);
-    }
-}
-
+// The panel can spend hundreds of milliseconds inside the initial WebView2
+// call. The native dispatcher must never synchronously call back into the UI.
 internal sealed class WorkerBrightness : IPanelBrightness
 {
     // The UI needs a wakeup, not a new DispatcherOperation for every edit.

@@ -252,8 +252,6 @@ jobs:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_VARIANT: ${{ matrix.mode }}
         run: |
-          . .\experiments\performance\worker\Worker.ps1
-          Set-WorkerTrial -Base $env:GITHUB_WORKSPACE
           if ($env:DIMMER_VARIANT -eq 'ordering') {
             . .\experiments\qa\WorkerChecks.ps1
             Set-WorkerChecks -Base $env:GITHUB_WORKSPACE
@@ -277,12 +275,7 @@ jobs:
           DIMMER_CHORD: ${{ inputs.suite == 'dispatch' && 'default' || matrix.mode }}
           COMPARE_QUEUE: ${{ inputs.suite == 'dispatch' }}
           DIMMER_LOAD_KEYS: ${{ inputs.suite == 'typing' }}
-          DIMMER_WORKER: ${{ inputs.suite == 'worker' }}
         run: |
-          if ($env:DIMMER_WORKER -eq 'true') {
-            . .\experiments\performance\worker\Worker.ps1
-            Set-WorkerTrial -Base $env:GITHUB_WORKSPACE
-          }
           if ($env:DIMMER_LOAD_KEYS -eq 'true') {
             $env:DIMMER_LOAD_READY_EVENT = 'Local\WindowDimmer.PanelReady.QA'
             $hostCode = Get-Content src/DimmerPanel.cs -Raw
@@ -497,6 +490,13 @@ jobs:
           $order = 'previous','release'
           if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
           .\experiments\qa\PanelMemory.ps1 -Builds $order
+      - uses: actions/checkout@v6
+        if: contains(fromJSON('["worker","restoreload","coldstart"]'), inputs.suite) && (startsWith(matrix.mode, 'current') || startsWith(matrix.mode, 'loader'))
+        with:
+          ref: 0530aa357bd3827ba6b3154c16055804c9065445
+          path: direct
+          sparse-checkout: src
+          persist-credentials: false
       - name: Locate the first panel delay on a fresh desktop and a second launch
         if: inputs.suite == 'coldstart' || inputs.suite == 'startup' || inputs.suite == 'loading' || inputs.suite == 'restoreload' || (inputs.suite == 'worker' && (matrix.mode == 'worker' || matrix.mode == 'current'))
         env:
@@ -513,11 +513,11 @@ jobs:
             $dir = New-Item -ItemType Directory -Path artifacts/previous -Force
             Copy-Item previous/artifacts/release/WindowDimmer.exe $dir.FullName
           } else {
-            Set-PanelTrace -Base $env:GITHUB_WORKSPACE
-            if ($env:DIMMER_BUILD -like 'worker*') {
-              . .\experiments\performance\worker\Worker.ps1
-              Set-WorkerTrial -Base $env:GITHUB_WORKSPACE
+            if (Test-Path -LiteralPath direct/src/App.xaml.cs) {
+              # The control runs today's renderer on the original UI dispatcher.
+              Copy-Item direct/src/App.xaml.cs src/App.xaml.cs -Force
             }
+            Set-PanelTrace -Base $env:GITHUB_WORKSPACE
             if ($env:DIMMER_BUILD -like 'loader*' -or $env:DIMMER_BUILD -eq 'worker-guard') {
               .\experiments\qa\ColdStart.ps1
             }

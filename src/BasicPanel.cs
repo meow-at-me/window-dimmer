@@ -11,13 +11,13 @@ namespace WindowDimmer;
 // as the normal panel, so switching views never discards a live dimmer.
 internal sealed partial class BasicPanel : DockPanel
 {
-    private readonly Brightness _brightness;
+    private readonly IPanelBrightness _brightness;
     private readonly Dictionary<Target, (TextBlock Label, Slider Slider, Button Reset)> _rows = new();
     private bool _updating;
     internal Slider SliderFor(Target target) => _rows[target].Slider;
     internal int RowCount => _rows.Count;
 
-    internal BasicPanel(Brightness brightness, Action retry, Action hide, Action quit)
+    internal BasicPanel(IPanelBrightness brightness, Action retry, Action hide, Action quit)
     {
         _brightness = brightness;
         InitializeComponent();
