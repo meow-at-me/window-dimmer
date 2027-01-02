@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost, cycles]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost, cycles, history]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -398,6 +398,11 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Engines.ps1 -Indicator
+      - name: Distinguish the last two foreground colors at reveal
+        if: inputs.suite == 'history'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+        run: dotnet run --project tests -c Release --no-build -- --uncover --cover-history
       - name: Reveal a changing source under a separate opaque window
         if: inputs.suite == 'uncover'
         env:

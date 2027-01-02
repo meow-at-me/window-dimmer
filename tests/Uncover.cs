@@ -46,11 +46,38 @@ internal static partial class Program
             throw new InvalidOperationException("Uncover requires a disposable hosted Windows runner");
     }
 
+    private const uint SetCoverGray = 0x8007;
+
+    // The history trial repaints one existing HWND without moving it,
+    // reordering it or asking the magnifier to refresh.
+    private static WindowProc HistoryPainter()
+    {
+        int gray = 40;
+        return (hwnd, message, w, l) =>
+        {
+            if (message == SetCoverGray)
+            {
+                if ((int)w is not (40 or 120)) return 0;
+                gray = (int)w;
+                return InvalidateRect(hwnd, 0, false) ? 1 : 0;
+            }
+            if (message != 15) return DefWindowProc(hwnd, message, w, l);
+            var dc = GetDC(hwnd);
+            try
+            {
+                using var g = System.Drawing.Graphics.FromHdc(dc);
+                g.Clear(System.Drawing.Color.FromArgb(gray, gray, gray));
+            }
+            finally { ReleaseDC(hwnd, dc); ValidateRect(hwnd, 0); }
+            return 0;
+        };
+    }
+
     // Third process. Neither solid color has a white marker.
     private static void CoverWindow()
     {
         RequireHostedUncover();
-        WindowProc proc = DefWindowProc;
+        WindowProc proc = Environment.GetCommandLineArgs().Contains("--cover-history") ? HistoryPainter() : DefWindowProc;
         int gray = CoverGray;
         var wc = new WindowClass { Name = CoverClass, Procedure = proc, Instance = GetModuleHandle(null),
             Background = gray == 0 ? GetStockObject(4) : CreateSolidBrush((uint)gray * 0x010101u) };
@@ -88,6 +115,7 @@ internal static partial class Program
         var start = new ProcessStartInfo(file) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         if (file.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(typeof(Program).Assembly.Location);
         start.ArgumentList.Add("--cover-window");
+        if (Environment.GetCommandLineArgs().Contains("--cover-history")) start.ArgumentList.Add("--cover-history");
         if (Environment.GetCommandLineArgs().Contains("--quick-cover"))
         {
             start.ArgumentList.Add("--quick-cover");
@@ -394,6 +422,7 @@ internal static partial class Program
         nint hwnd = target.Hwnd, front = cover.Hwnd;
         string[] args = Environment.GetCommandLineArgs();
         bool early = args.Contains("--filter"), late = args.Contains("--filter-late");
+        bool history = args.Contains("--cover-history");
         Console.WriteLine($"FILTER early={early} late={late} cover={CoverGray}");
         int coverGray = CoverGray;
         int Channel(int x)
@@ -443,7 +472,7 @@ internal static partial class Program
                     if (!Matches()) throw new InvalidOperationException($"Uncover calibration failed at {level}% gray={old}");
                 }
 
-                foreach (string action in new[] { "move", "hide", "behind" })
+                foreach (string action in history ? new[] { "move" } : new[] { "move", "hide", "behind" })
                 {
                     const uint asyncPosition = 0x4000;
                     void Reveal()
@@ -454,16 +483,61 @@ internal static partial class Program
                             : SetWindowPos(front, hwnd, 0, 0, 0, 0, NoSize | NoMove | NoActivate | asyncPosition);
                         if (!ok) throw new InvalidOperationException("Could not uncover test window");
                     }
-                    List<StampTrial> trials = [];
-                    int count = excluded ? 2 : 10, blackCopy = 0, doubleCopy = 0, plainCopy = 0;
-                    int measured = -1;
-                    for (int i = 0; i < count; i++)
+                    void PlaceCover()
                     {
                         Verify(false);
                         if (!Matches()) throw new InvalidOperationException("Unverified prior stamp");
                         if (!SetWindowPos(front, Topmost, frame.Left - 32, frame.Top - 32,
                             frame.Width + 64, frame.Height + 64, NoActivate | Show))
                             throw new InvalidOperationException("Could not position test cover");
+                    }
+                    if (history)
+                    {
+                        // The calibration stripe remains unchanged for both
+                        // directions and every dwell. Only the cover changes.
+                        foreach (int delay in new[] { 0, 35, 120 })
+                        {
+                            int n = expected == 125 ? 12 : 2;
+                            int badFirst = 0, missing = 0, reverted = 0;
+                            List<string> signatures = [];
+                            string group = $"level={level}% excluded={excluded} delay-ms={delay}";
+                            for (int i = 0; i < n; i++)
+                            {
+                                int previous = i % 2 == 0 ? 40 : 120, latest = 160 - previous;
+                                PlaceCover();
+                                if (SendMessage(front, SetCoverGray, previous, 0) == 0)
+                                    throw new InvalidOperationException("First cover paint request failed");
+                                Pump(180);
+                                Verify(true);
+                                if (level == 125 && late) FilterCover(layer, cover, true);
+                                var trial = ObserveHistory(previous, latest, delay, expected, old, sign,
+                                    Reveal, group, out string kind);
+                                Verify(false);
+                                if (level == 125 && late) FilterCover(layer, cover, false);
+                                if (!trial.Settled || !Matches()) throw new InvalidOperationException("Unsettled cover history");
+                                signatures.Add(kind);
+                                if (trial.Wrong) badFirst++;
+                                if (trial.Lost) missing++;
+                                if (trial.Reverted) reverted++;
+                            }
+                            Console.WriteLine($"COVER-HISTORY SUMMARY {group} n={n} wrong-first={badFirst} " +
+                                $"lost-marker={missing} reverted={reverted} " +
+                                string.Join(" ", signatures.GroupBy(x => x).Select(g => $"{g.Key}={g.Count()}")));
+                            failed |= badFirst + missing + reverted != 0;
+                            if (excluded)
+                            {
+                                CheckLayer(layer, level, group);
+                                Check(badFirst + missing + reverted == 0, "protected history capture kept the original stripe");
+                            }
+                        }
+                        continue;
+                    }
+                    List<StampTrial> trials = [];
+                    int count = excluded ? 2 : 10, blackCopy = 0, doubleCopy = 0, plainCopy = 0;
+                    int measured = -1;
+                    for (int i = 0; i < count; i++)
+                    {
+                        PlaceCover();
                         Pump(90);
                         Verify(true);
                         if (level == 125 && late) FilterCover(layer, cover, true);
@@ -549,5 +623,71 @@ internal static partial class Program
         Check(!incomplete, "all uncover samples settled");
         if (Environment.GetCommandLineArgs().Contains("--strict"))
             Check(!failed, "no incorrect first colors, lost markers or regressions on uncover");
+
+        StampTrial ObserveHistory(int previous, int latest, int delay, int expected, int source, int sign,
+            Action reveal, string group, out string kind)
+        {
+            var correct = ExpectedStamp(expected, source, source);
+            var models = new Dictionary<StampKind, Stamp> { [StampKind.Correct] = correct };
+            if (expected != 100) models.Add(StampKind.NewBare, ExpectedStamp(100, source, source));
+            var clock = new Stopwatch();
+            double confirmed = 0, held = 0;
+            bool Covered(int gray)
+            {
+                ReadStripe(dst, point, StampWidth);
+                return Channel(0) == gray && Channel(9) == gray && Channel(17) == gray &&
+                    Channel(24) == gray && Channel(30) == gray;
+            }
+            void Change()
+            {
+                // The reader owns both CAPTUREBLT observations and the move.
+                // No dispatcher transfer or extra frame wait after confirmation.
+                if (!Covered(previous)) throw new InvalidOperationException("First cover color missing");
+                clock.Start();
+                if (SendMessage(front, SetCoverGray, latest, 0) == 0)
+                    throw new InvalidOperationException("Second cover paint request failed");
+                while (!Covered(latest))
+                    if (clock.ElapsedMilliseconds > 600) throw new TimeoutException("Second cover color missing");
+                confirmed = clock.Elapsed.TotalMilliseconds;
+                while (clock.Elapsed.TotalMilliseconds - confirmed < delay) Thread.Sleep(1);
+                if (delay != 0 && !Covered(latest)) throw new InvalidOperationException("Second cover color changed");
+            }
+            Stamp? first = null;
+            int reference = -1;
+            Stamp? Read()
+            {
+                // A stale gray raises the black reference above ReadStripe's
+                // usual cutoff. Inspect all five cells from that same copy.
+                ReadStripe(dst, point, StampWidth);
+                int black = Channel(9);
+                var s = new Stamp(Channel(0), Channel(17), Channel(sign > 0 ? 24 : 30), Channel(sign > 0 ? 30 : 24));
+                if (black == latest && s == new Stamp(latest, latest, latest, latest)) return null;
+                if (s.Near(correct) && Math.Abs(black) > 4)
+                    throw new InvalidOperationException("Inconsistent fixed and changing black marks");
+                if (first == null) { first = s; reference = black; }
+                return s;
+            }
+            var result = ObserveStamp(hwnd, Read, models, () =>
+            {
+                held = clock.Elapsed.TotalMilliseconds - confirmed;
+                reveal();
+            }, Change);
+            if (first is not { } sample) throw new InvalidOperationException("No stripe after cover move");
+            bool Blend(int solid)
+            {
+                int Mix(int x) => (191 * x + 64 * solid + 127) / 255;
+                return Math.Abs(reference - Mix(0)) <= 4 &&
+                    sample.Near(new Stamp(Mix(source), Mix(255), Mix(0), Mix(255)));
+            }
+            kind = result.First != StampKind.Unknown ? result.First.ToString() :
+                Blend(2 * previous) ? "Previous" : Blend(2 * latest) ? "Latest" :
+                Blend(previous) ? "PreviousPlain" : Blend(latest) ? "LatestPlain" :
+                Blend(0) ? "BlackCopy" : "Other";
+            Console.WriteLine($"COVER-HISTORY {group} previous={previous} latest={latest} " +
+                $"confirmed-ms={confirmed:F2} held-ms={held:F2} first={kind} " +
+                $"cells={sample.Gray},{reference},{sample.White},{sample.NewBlack},{sample.NewWhite} " +
+                $"first-ms={result.FirstAt:F2} correct-ms={result.CorrectAt:F2} settled={result.Settled}");
+            return result;
+        }
     }
 }
