@@ -50,6 +50,15 @@ function New-RendererBuild([string] $variant) {
         $sourceDir = if ($IdleCost -and $variant -eq 'baseline' -and $sub -eq 'src') { 'previous/src' } else { $sub }
         Get-ChildItem -LiteralPath $sourceDir -File | Copy-Item -Destination $dir.FullName
     }
+    # Older renderer comparisons use the original unfiltered Align overload.
+    # Keep their control and each alternative on the same paint path.
+    if ($Dynamic -or $variant -in 'mag','pulse','single','deferred') {
+        $file = "$base/src/Shade.cs"
+        $before = Get-Content -LiteralPath $file -Raw
+        $after = $before.Replace('_lightness.Align(target, frame)', '_lightness.Align(frame)')
+        if ($after -eq $before) { throw 'Missing unfiltered comparison path' }
+        Set-Content -LiteralPath $file -Value $after
+    }
     if ($variant -in 'events','nexttick','bounded') {
         $patch = if ($variant -eq 'events') { 'experiments/events/restore.patch' }
                  elseif ($variant -eq 'bounded') { 'experiments/performance/bounded/boost.patch' }
@@ -133,14 +142,10 @@ function New-RendererBuild([string] $variant) {
         if (!$action -or !$old.Contains($anchor)) { throw 'Missing show-time action' }
         Set-Content $file $old.Replace($anchor, $method + $anchor)
     }
-    if ($variant -in 'mag','dwm','deferred','invalidate','synchronous','queued') {
+    if ($variant -in 'mag','deferred','invalidate','synchronous','queued') {
         $file = "$base/src/Shade.cs"
         $text = Get-Content $file -Raw
-        $new = if ($variant -eq 'dwm') {
-            $text.Replace('_lightness.Align(frame)', '_lightness.Align(target, frame)')
-        } else {
-            $text.Replace('_last = frame;', 'if (!visible) _lightness?.Present(); _last = frame;')
-        }
+        $new = $text.Replace('_last = frame;', 'if (!visible) _lightness?.Present(); _last = frame;')
         if ($new -eq $text) { throw 'Unexpected Shade API' }
         Set-Content $file $new
     }

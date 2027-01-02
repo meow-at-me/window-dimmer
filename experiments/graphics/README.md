@@ -6,8 +6,8 @@ Copy the selected file over `src/Lightness.cs` in that checkout only.
 
 | Candidate | Change in `src/Shade.cs` |
 | --- | --- |
-| `dwm/Lightness.cs` | Replace `_lightness.Align(frame)` with `_lightness.Align(target, frame)`. |
-| `mag/Lightness.cs` | Insert `if (!visible) _lightness?.Present();` immediately before `_last = frame;`. |
+| `dwm/Lightness.cs` | Keep the existing `_lightness.Align(target, frame)` call. |
+| `mag/Lightness.cs` | Use `_lightness.Align(frame)` and insert `if (!visible) _lightness?.Present();` immediately before `_last = frame;`. |
 
 ## DWM and DirectComposition
 

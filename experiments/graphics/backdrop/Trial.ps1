@@ -16,7 +16,6 @@ function Set-TrialLine($file, $old, $new) {
     if (!$text.Contains($old)) { throw "Unexpected $file" }
     Set-Content -LiteralPath "$base/$file" -Value $text.Replace($old, $new)
 }
-Set-TrialLine 'src/Shade.cs' '_lightness.Align(frame)' '_lightness.Align(target, frame)'
 Set-TrialLine 'tests/Latency.cs' 'CreateWindowEx(ExTopmost,' 'CreateWindowEx(BrushFixtureStyle | (uint)ExTopmost,'
 Set-TrialLine 'tests/TextTest.cs' 'CreateWindowEx(ExTopmost | ExToolWindow,' 'CreateWindowEx(BrushFixtureStyle | (uint)(ExTopmost | ExToolWindow),'
 Set-TrialLine 'tests/Latency.cs' 'ShowWindow(window, 4);' 'PrepareBrushFixture(window); ShowWindow(window, 4);'

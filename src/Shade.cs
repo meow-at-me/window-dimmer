@@ -130,7 +130,7 @@ internal sealed class Shade : IDisposable
         bool resize = _last.Width != frame.Width || _last.Height != frame.Height;
         if (checkClip || resize || !visible || square != _square || dpi != _dpi)
             Clip(target, frame, square, dpi);
-        if (_lightness != null && !_lightness.Align(frame))
+        if (_lightness != null && !_lightness.Align(target, frame))
         {
             Hide();
             throw new Win32Exception();

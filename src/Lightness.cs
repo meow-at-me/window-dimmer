@@ -10,6 +10,7 @@ namespace WindowDimmer;
 // brightness, gamma ramp and the target process are never changed.
 internal sealed class Lightness : IDisposable
 {
+    private OcclusionFilter? _filter;
     [DllImport("Magnification.dll")] private static extern bool MagInitialize();
     [DllImport("Magnification.dll")] private static extern bool MagUninitialize();
     [DllImport("Magnification.dll")] private static extern bool MagSetWindowSource(nint window, Rect source);
@@ -42,6 +43,12 @@ internal sealed class Lightness : IDisposable
             _initialized = false;
         };
         return true;
+    }
+
+    public bool Align(nint target, Rect frame)
+    {
+        _filter ??= new OcclusionFilter(_host);
+        return _filter.Bind(target, _control) && Align(frame);
     }
 
     public Lightness(nint host)
@@ -105,6 +112,7 @@ internal sealed class Lightness : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _filter?.Dispose();
         Stop();
         if (_control != 0 && GetAncestor(_control, 1) == _host) DestroyWindow(_control);
     }
