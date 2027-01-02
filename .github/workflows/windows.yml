@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost, cycles, history, coldstart]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost, cycles, history, coldstart, backdrop]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -131,6 +131,7 @@ jobs:
            || inputs.suite == 'typing' && '["default","unbound-ctrl"]'
            || inputs.suite == 'trayfocus' && '["control","fixed"]'
            || inputs.suite == 'workerqa' && '["ordering","cost"]'
+           || inputs.suite == 'backdrop' && '["thumbnail","host"]'
            || inputs.suite == 'coldstart' && '["current","loader","worker","worker-guard","current-input","loader-input","worker-input"]'
            || inputs.suite == 'restoreload' && '["current","worker"]'
            || (inputs.suite == 'nativeclock' || inputs.suite == 'multiclock') && '["cost","pixels"]'
@@ -399,6 +400,12 @@ jobs:
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
         run: .\tests\Compare-Engines.ps1 -Indicator
+      - name: Calibrate the SDK brush on a synthetic source
+        if: inputs.suite == 'backdrop'
+        env:
+          DIMMER_RUNNER: ${{ runner.environment }}
+          DIMMER_BRUSH: ${{ matrix.mode }}
+        run: .\experiments\graphics\backdrop\Trial.ps1
       - name: Distinguish the last two foreground colors at reveal
         if: inputs.suite == 'history'
         env:
