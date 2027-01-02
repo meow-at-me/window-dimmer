@@ -17,6 +17,7 @@ internal sealed class OcclusionFilter(nint host) : NativeWindow, IDisposable
     private int _count;
     private nint _source;
     private bool _updating, _failed;
+    internal bool Failed => _failed;
 
     internal bool Bind(nint source, nint control)
     {

@@ -234,9 +234,9 @@ internal sealed class Brightness : IPanelBrightness
                 _shades.TryGetValue(target, out var layer) && layer.Level > 100 &&
                 target.Alive && layer.Alive && layer.WaitForLocation(target.Hwnd))
             {
-                // A 1 ms retry can still beat the source returning to its real
-                // bounds. Keep one deadline for the whole burst of events.
-                _retry ??= new DispatcherTimer(TimeSpan.FromMilliseconds(8), DispatcherPriority.Render, RetryRestore, _dispatcher);
+                // Windows can report temporary bounds for over 30 ms. A real
+                // location event proceeds immediately and cancels that target.
+                _retry ??= new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Render, RetryRestore, _dispatcher);
                 if (!_retry.IsEnabled) _retry.Start();
                 continue;
             }

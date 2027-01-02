@@ -133,7 +133,7 @@ jobs:
            || inputs.suite == 'workerqa' && '["ordering","cost"]'
            || inputs.suite == 'atpaint' && '["black","gray","age","timing"]'
            || inputs.suite == 'backdrop' && '["thumbnail","host"]'
-           || inputs.suite == 'coldstart' && '["current","loader","worker","worker-guard","current-input","loader-input","worker-input"]'
+           || inputs.suite == 'coldstart' && '["current","loader","worker","worker-early","current-input","loader-input","worker-input"]'
            || inputs.suite == 'restoreload' && '["current","worker"]'
            || (inputs.suite == 'nativeclock' || inputs.suite == 'multiclock') && '["cost","pixels"]'
            || inputs.suite == 'shiftpaint' && '["source","timing"]'
@@ -518,7 +518,7 @@ jobs:
               Copy-Item direct/src/App.xaml.cs src/App.xaml.cs -Force
             }
             Set-PanelTrace -Base $env:GITHUB_WORKSPACE
-            if ($env:DIMMER_BUILD -like 'loader*' -or $env:DIMMER_BUILD -eq 'worker-guard') {
+            if ($env:DIMMER_BUILD -like 'loader*' -or $env:DIMMER_BUILD -eq 'worker-early') {
               .\experiments\qa\ColdStart.ps1
             }
             if ($env:DIMMER_BUILD -in 'defer','prepared') {

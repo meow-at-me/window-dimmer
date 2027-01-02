@@ -177,8 +177,41 @@ internal static partial class Program
         brightness.Reset();
         Expect(!brightness.Paused && brightness.Count == 0, "double reset when paused");
         RestoreRetryEdges(x, y);
+        OcclusionFailureEdges(x, y);
         Console.WriteLine($"Edge cases: {_edges - EdgeFailures.Count}/{_edges} passed");
         if (EdgeFailures.Count > 0) throw new InvalidOperationException(string.Join(" | ", EdgeFailures));
+    }
+
+    private static void OcclusionFailureEdges(int x, int y)
+    {
+        // Model the interval between a failed paint and the next repair tick.
+        // A user reset in that interval must not return the failed host to the pool.
+        using var sample = new Sample(x, y, "Filter recovery");
+        using var controller = new Brightness();
+        var t = new Target(sample.Handle, (uint)Environment.ProcessId,
+            GetWindowThreadProcessId(sample.Handle, out _));
+        controller.Prepare();
+        foreach (bool reset in new[] { true, false })
+        {
+            controller.Set(t, 125);
+            nint host = controller.Overlay(t);
+            nint child = ChildOfLayer(host, 0, "Magnifier", null);
+            var filter = System.Windows.Forms.NativeWindow.FromHandle(child);
+            var flag = filter?.GetType().GetField("_failed",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (host == 0 || child == 0 || flag == null) throw new InvalidOperationException("Missing paint filter");
+            flag.SetValue(filter, true);
+            ShowWindow(host, 0);
+            if (reset) controller.Set(t, 100);
+            else controller.Refresh();
+            Expect(!IsWindow(host) && controller.Level(t) == 100 && (reset || controller.Warning.Length > 0),
+                $"failed paint host discarded reset={reset}");
+            controller.Set(t, 125);
+            var next = controller.Overlay(t);
+            Expect(controller.Warning.Length == 0 && IsWindowVisible(next) &&
+                GetWindowDisplayAffinity(next, out uint mode) && mode == ExcludeFromCapture,
+                $"fresh protected layer after filter failure reset={reset}");
+        }
     }
 
     private static void RestoreRetryEdges(int x, int y)

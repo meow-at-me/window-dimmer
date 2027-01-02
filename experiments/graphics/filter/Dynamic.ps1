@@ -37,6 +37,9 @@ function Set-DynamicFilter {
 '@
     $brightness = & $once $brightness '        if (Count == 0 || id != 0 || child != 0) return;' $eventHook
     $shade = & $once $shade '_lightness.Align(frame)' '_lightness.Align(target, previous, frame, checkClip)'
+    # The product wrapper is unused in historical comparison copies. Keep
+    # its call valid when the unfiltered overload takes additional arguments.
+    $light = & $once $light '&& Align(frame);' '&& Align(target, GetWindow(target, Prev), frame, true);'
 
     $overlap = ''
     if ($Variant -eq 'dynamic') {

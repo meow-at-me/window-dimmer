@@ -163,13 +163,15 @@ diff --git a/src/Lightness.cs b/src/Lightness.cs
                  !SetWindowPos(_control, 0, 0, 0, frame.Width, frame.Height, NoZOrder | NoActivate)) return false;
              if (!MagSetWindowSource(_control, frame)) return false;
              _frame = frame;
-@@ -93,12 +98,30 @@
+@@ -93,13 +98,31 @@
 
      public void Stop() => _redraw.Stop();
 
 -    internal bool ClearSource()
 +    internal bool ClearSource(bool keepSize, out bool retained)
      {
+-        if (_filter?.Failed == true) return false;
++        if (_filter?.Failed == true) { retained = false; return false; }
          Stop();
 -        _frame = default;
 -        return SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate) &&

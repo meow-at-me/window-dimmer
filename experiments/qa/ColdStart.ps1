@@ -16,10 +16,10 @@ function Set-TrialCode([string]$path, [Collections.IDictionary]$edits) {
     }
     Set-Content -LiteralPath $path -Value $source -Encoding utf8 -NoNewline
 }
-if ($env:DIMMER_BUILD -eq 'worker-guard') {
+if ($env:DIMMER_BUILD -eq 'worker-early') {
     # Wall-clock deadline only for a missed event. Direct callbacks remain immediate.
     Set-TrialCode src/Brightness.cs @{
-        'new DispatcherTimer(TimeSpan.FromMilliseconds(8),' = 'new DispatcherTimer(TimeSpan.FromMilliseconds(40),'
+        'new DispatcherTimer(TimeSpan.FromMilliseconds(40),' = 'new DispatcherTimer(TimeSpan.FromMilliseconds(8),'
     }
 } elseif ($env:DIMMER_BUILD -like 'loader*') {
     # Only a static string lookup runs in the pool. Creation, control access,

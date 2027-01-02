@@ -102,6 +102,7 @@ internal sealed class Lightness : IDisposable
 
     internal bool ClearSource()
     {
+        if (_filter?.Failed == true) return false;
         Stop();
         _frame = default;
         return SetWindowPos(_control, 0, 0, 0, 1, 1, NoZOrder | NoActivate) &&
