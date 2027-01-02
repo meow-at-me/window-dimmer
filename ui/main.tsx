@@ -47,6 +47,7 @@ const pending = new Map<number, { seq: number; clear: () => void }>()
 
 const WindowControl = memo(function WindowControl({ item, paused }: { item: Item; paused: boolean }) {
   const [preview, setPreview] = useState<number | null>(null)
+  const [failedIcon, setFailedIcon] = useState<string>()
   const level = preview ?? item.level
   function change(value: number) {
     const seq = ++nextSeq
@@ -57,7 +58,9 @@ const WindowControl = memo(function WindowControl({ item, paused }: { item: Item
   const identity = item.app + " — " + item.title
   return <li className="flex h-[76px] flex-col justify-center gap-1.5">
     <div className="flex items-center gap-2.5">
-      {item.icon ? <img className="size-5 shrink-0" draggable="false" src={item.icon} alt="" /> : <AppWindow className="size-5" />}
+      {item.icon && item.icon !== failedIcon
+        ? <img className="size-5 shrink-0" draggable="false" src={item.icon} alt="" onError={() => setFailedIcon(item.icon)} />
+        : <AppWindow className="size-5" />}
       <span className="max-w-[42%] truncate text-[14px] font-medium tracking-[-0.018em]">{item.app}</span>
       <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground" title={item.title}>{item.title}</span>
       <Tip text="Reset to original brightness (100%)">

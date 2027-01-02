@@ -60,11 +60,17 @@ internal static class WindowCatalog
     {
         var windows = new List<WindowItem>();
         var apps = new Dictionary<uint, (string Name, string? Path)>();
+        Dictionary<Target, WindowItem>? frames = null;
         // Never reopen a process just to read its executable path on every poll.
         // Reuse metadata only while the original window identity is still valid.
         foreach (var item in previous)
-            if (item.Content == default && item.IconPath != null && !apps.ContainsKey(item.Target.Pid) && item.Target.Alive)
+        {
+            if (item.IconPath == null) continue;
+            if (item.Content != default)
+                (frames ??= [])[item.Target] = item;
+            else if (!apps.ContainsKey(item.Target.Pid) && item.Target.Alive)
                 apps.Add(item.Target.Pid, (item.App, item.IconPath));
+        }
         var title = new StringBuilder(512);
         EnumWindows((hwnd, _) =>
         {
@@ -77,14 +83,10 @@ internal static class WindowCatalog
             // One ApplicationFrameHost process can display unrelated apps.
             // Inspect the content window only on panel refresh, never in the input hook.
             var content = frame ? FrameContent(target) : default;
-            if (content != default)
-                foreach (var old in previous)
-                    if (old.Target == target && old.Content == content && old.IconPath != null)
-                    {
-                        windows.Add(old.Title == caption ? old : old with { Title = caption });
-                        return true;
-                    }
-            windows.Add(Describe(target, caption, content, apps));
+            if (frame && frames != null && frames.TryGetValue(target, out var old) && old.Content == content)
+                windows.Add(old.Title == caption ? old : old with { Title = caption });
+            else
+                windows.Add(Describe(target, caption, content, apps));
             return true;
         }, 0);
         return windows;

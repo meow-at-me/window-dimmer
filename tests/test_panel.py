@@ -11,7 +11,7 @@ const state = window.state = {
     {id:1, app:"Chrome", title:"Research notes.pdf", level:60},
     {id:2, app:"Chrome", title:"A very long second window title ".repeat(6), level:100},
     {id:3, app:"KakaoTalk", title:"Design team", level:40},
-    {id:4, app:"Microsoft Edge", title:"Reading list", level:80},
+    {id:4, app:"Media Player", title:"Track", level:80, icon:"data:image/png;base64,iVBORw0KGgo="},
   ], count:3, theme:"Light", dark:false, paused:false, settings:false, warning:"",
   wheel:"Alt + Shift", keys:"Ctrl + Alt", indicator:true, login:false,
 }
@@ -43,6 +43,8 @@ def test_panel():
         page.goto(PAGE, wait_until="networkidle")
         sliders = page.get_by_role("slider")
         expect(sliders).to_have_count(4)
+        expect(page.get_by_role("slider", name="Media Player — Track")).to_have_attribute("aria-valuenow", "80")
+        expect(page.locator("li").last.locator("svg.lucide-app-window")).to_have_count(1)
         expect(sliders.first).to_have_attribute("aria-valuenow", "60")
         track = page.locator('[data-slot="slider-track"]').first.bounding_box()
         assert track["height"] == 4 and sliders.first.bounding_box()["width"] == 14
