@@ -1,6 +1,6 @@
 # Restore and input experiments
 
-The [newest report](optimization/startup.md) covers the dedicated dispatcher and paint filter in the experimental 0.1.3 package. The comparisons below describe earlier revisions unless specified.
+See [Media Player in 0.1.4](#media-player-in-014) for window identification and the latest application checks. The [0.1.3 report](optimization/startup.md) covers the dedicated dispatcher and paint filter in the experimental 0.1.3 package. The comparisons below describe earlier revisions unless specified.
 
 These tests run on disposable Windows desktops. The test harness and experimental renderers stay out of the packaged application. The candidate adds no runtime dependencies. Only the synthetic pixel tests can opt out of capture exclusion to measure the local effect.
 
@@ -16,6 +16,16 @@ These tests run on disposable Windows desktops. The test harness and experimenta
 | How do I reproduce the findings? | [Hosted test instructions](#reproduce-on-a-separate-desktop) and [release criteria](#release-criteria). |
 
 The [optimization follow-up](optimization/README.md) covers precision wheels, pause cleanup, panel reuse, worker notifications, multi-window refresh rates and the timing of real restore events. It also links the [QA manifest](optimization/manifest.json).
+
+## Media Player in 0.1.4
+
+Windows can put multiple application windows under a single ApplicationFrameHost process. The [0.1.4 code](https://github.com/meow-at-me/window-dimmer/tree/65389ca) looks up the content window when refreshing the panel. If it belongs to Microsoft Media Player, the row shows **Media Player** and the original window title. The outer frame remains the brightness target. A missing child falls back to the host. The icon comes from the locally installed package and can fall back to the executable icon or a generic window glyph.
+
+The [Windows build](https://github.com/meow-at-me/window-dimmer/actions/runs/53273735953) passed 85 edge cases, including four checks for hosted windows. The [input run](https://github.com/meow-at-me/window-dimmer/actions/runs/53273746031) passed in both modifier orders and with the wheel shortcut off. On a separate PC, the downloaded MSI upgraded 0.1.3 to 0.1.4 in 11.38 seconds. The installed file matched the GitHub checksum. The Start menu shortcut and sign-in preference stayed intact. One process ran in the tray after a background start.
+
+A read-only check on the PC found the player's content window under its outer frame. In an isolated copy of the panel, the installed 40-pixel icon loaded and the player slider moved to 95% while a second row stayed at 100%. Changing the title, reordering the rows, switching to dark mode and recovering from a damaged icon also worked. This test did not apply brightness to a playing video in the Windows Media Player app.
+
+The [first application run](https://github.com/meow-at-me/window-dimmer/actions/runs/53273740900) missed two timing checks during the last Edge video trial. One unadjusted interval had no report. At 125%, the latest submitted frame was 330 ms old, over the 325 ms limit. All three trials passed on an [unchanged repeat](https://github.com/meow-at-me/window-dimmer/actions/runs/53274166661). These checks use a browser video and title reports. They do not establish whether the user saw a pause. Office was unavailable or already open and was skipped.
 
 ## What changed in the candidate
 

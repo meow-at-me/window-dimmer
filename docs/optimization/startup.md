@@ -91,7 +91,7 @@ The [installer job](https://github.com/meow-at-me/window-dimmer/actions/runs/532
 
 Installing the MSI with Windows Installer took 12.38 seconds. It returned exit code 0. Windows registered 0.1.3 for the current user. The Start menu shortcut pointed to the installed EXE, whose SHA-256 matched the standalone EXE. Its file metadata included the full source revision. The app remained closed, with no sign-in shortcut or saved preferences. This local check ended before first launch.
 
-The hardest step is finding the right download. The public release links install 0.1.2. The [experimental install guide](../../README.md#installing-the-experimental-build) links to the exact Actions archive and identifies the MSI inside it. The archive expires after three days. Installed copies keep working. Both binaries are unsigned. The CLI download did not test browser download warnings or SmartScreen prompts.
+The hardest step is finding the right download. The public release links install 0.1.2. The [experimental install guide](../../README.md#installing-the-experimental-build) tracks the newest build on this branch. The [0.1.3 installer run](https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071) identifies the archive tested here. The archive expires after three days. Installed copies keep working. Both binaries are unsigned. The CLI download did not test browser download warnings or SmartScreen prompts.
 
 ## How to repeat the measurements
 

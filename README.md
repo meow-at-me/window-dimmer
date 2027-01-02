@@ -1,6 +1,6 @@
 # Window Dimmer
 
-> **Experimental branch.** The main download buttons install **0.1.2**. See [installing the experimental build](#installing-the-experimental-build) for **0.1.3**. A brightened window can briefly show old content when you restore it. In 0.1.2 you may also see the color of a window that just moved away. For sensitive content, keep the level at **100% or lower**. Click a window’s percentage to return to **100%**. See [the latest measurements](docs/optimization/startup.md) for details and limitations.
+> **Experimental branch.** The main download buttons install **0.1.2**. See [installing the experimental build](#installing-the-experimental-build) for **0.1.4**. A brightened window can briefly show old content when you restore it. In 0.1.2 you may also see the color of a window that just moved away. For sensitive content, keep the level at **100% or lower**. Click a window’s percentage to return to **100%**. See [the restore measurements](docs/optimization/startup.md) for details and limitations.
 >
 > If a menu opens after you use the wheel, release both keys and press `Esc` to close the menu. In **Settings → Mouse wheel**, choose **Ctrl + Shift** or **Off**. Pressing Shift before Alt can open a Windows menu even with the wheel shortcut off. Version 0.1.2 starts with **Alt + Shift**. The experimental build defaults to **Ctrl + Shift** and keeps any saved choice.
 
@@ -58,16 +58,17 @@ These examples assume **Ctrl + Shift** in **Settings → Mouse wheel**. Use your
 
 Each top-level window gets its own level. Switching browser tabs, moving the window, or minimizing and restoring it keeps the level. For separate brightness on two tabs, drag one tab into a new window. A newly opened window starts at 100%. Closing a window clears its level when Windows destroys that window. Some messaging apps hide their windows instead, so the old level can return when you reopen them.
 
-### Using it with VS Code, Obsidian and Office
+### Using it with Media Player, VS Code, Obsidian and Office
 
 | App | How to use it |
 | --- | --- |
 | **VS Code** | Choose **File → New Window** or press `Ctrl + Shift + N`. Open a file in each window. Find each file title in Window Dimmer and set its slider. All tabs, split editors and the terminal inside one window share its level. |
 | **Obsidian** | Move a note to a new window. The main window and the pop-out each get a slider, even within the same vault. Tabs or split panes within one window share a level. |
+| **Media Player** | In 0.1.4, look for **Media Player** beside the original window title. The panel uses the installed app icon when available. To adjust a video with the wheel, point at the visible part of its window. If another app covers the video, use the slider. |
 | **PowerPoint** | Dim one presentation to 60% and leave another bright. Starting a slide show opens a separate window at 100%. During the show, point at the slide and use your mouse wheel shortcut. Press `Esc` to end the show. Your editing window keeps its previous level. |
 | **Word and Excel** | Use the row for the document or workbook you want to dim. You can keep editing while the window is dimmed. Click its percentage in Window Dimmer to restore 100%. |
 
-[Earlier tests](docs/verification.md) covered PowerPoint's windowed and full-screen shows on one display. The [recent application tests](docs/optimization/startup.md#checks-on-the-candidate) verified VS Code and Obsidian but skipped Office. If you use Presenter View or screen sharing, check what the audience sees before presenting.
+[Earlier tests](docs/verification.md) covered PowerPoint's windowed and full-screen shows on one display. The [recent application tests](docs/restore-tests.md#media-player-in-014) verified VS Code and Obsidian but skipped Office. If you use Presenter View or screen sharing, check what the audience sees before presenting.
 
 ### Sharing your screen
 
@@ -124,22 +125,22 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 
 ### Installing the experimental build
 
-If you already installed the test build, open **Window Dimmer → Settings** and look for **Window Dimmer 0.1.3** at the bottom. [Try the controls](#try-it-in-a-minute).
+If you already installed the test build, open **Window Dimmer → Settings** and look for **Window Dimmer 0.1.4** at the bottom. [Try the controls](#try-it-in-a-minute).
 
-The 0.1.3 installer upgrades an existing 0.1.2 installation. To keep 0.1.2 installed, quit it from the tray and run the extracted `WindowDimmer.exe` instead. Both versions share preferences.
+The 0.1.4 installer upgrades 0.1.2 and 0.1.3 in place. Quit Window Dimmer from the tray first. This resets current window levels and keeps your settings. To keep an older installation, run the extracted `WindowDimmer.exe` instead. Both versions share preferences.
 
-1. Sign in to GitHub and download the [windows-x64 ZIP for 0.1.3](https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071/artifacts/18454695997). You can also find it [under **Artifacts**](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/downloading-workflow-artifacts) in the [Windows build for `f696e46`](https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071). The download expires on January 5, 2027 at 08:08 UTC. Installed copies keep working.
+1. Sign in to GitHub and download the [windows-x64 ZIP for 0.1.4](https://github.com/meow-at-me/window-dimmer/actions/runs/53273735953/artifacts/18456032771). You can also find it [under **Artifacts**](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/downloading-workflow-artifacts) in the [Windows build for `65389ca`](https://github.com/meow-at-me/window-dimmer/actions/runs/53273735953). The download expires on January 5, 2027 at 08:48 UTC. Installed copies keep working.
 2. Select **Extract All**. The archive contains an installer, a standalone EXE and a checksum file. Use the MSI for a Start menu shortcut. You only need to install once.
 3. The files are unsigned. Open PowerShell in the extracted folder and run `(Get-FileHash .\WindowDimmer-Setup-x64.msi -Algorithm SHA256).Hash`. Match the result to the MSI row below, ignoring letter case. If you chose the portable EXE, use its file name and row. Stop if the hash differs.
 4. Quit any running copy. Double-click **WindowDimmer-Setup-x64.msi**. Search for **Window Dimmer** in Start and open it. The installer does not start the app or enable sign-in launch.
-5. Check the version in the app’s **Settings**. To remove it, quit from the tray, open **Windows Settings → Apps**, find **Window Dimmer** and select **Uninstall**. Uninstall 0.1.3 before reinstalling 0.1.2.
+5. Check the version in the app’s **Settings**. To remove it, quit from the tray, open **Windows Settings → Apps**, find **Window Dimmer** and select **Uninstall**. Remove 0.1.4 before reinstalling an older version.
 
 | File in the ZIP | SHA-256 from the build log |
 | --- | --- |
-| `WindowDimmer-Setup-x64.msi` | `2e67505b88ec0287ec318093faed16bbe80abfad5711595e2b3301c5c790036c` |
-| `WindowDimmer.exe` | `d65970c1f60fa6dfa4dac743a60bd7d56019635def31cad299b376ad8a42546c` |
+| `WindowDimmer-Setup-x64.msi` | `cb6715da3b5a8105c37037d66d3da78cb64e270c98b342d095863a8fdf15169d` |
+| `WindowDimmer.exe` | `bc4b8a9b215a5bc2f0c9beaaaf74b86a40607bd79d103e88bdab3c4b85ed9c4d` |
 
-After the archive expires, the [tested source revision](https://github.com/meow-at-me/window-dimmer/tree/f696e46b4a7e6118c716862d1a5e0c1c4775f274) remains available. To build it, follow **Build from source and run tests** below and run `git switch --detach f696e46b4a7e6118c716862d1a5e0c1c4775f274` in the new clone before running `.\build.ps1`. A local rebuild can have different file hashes.
+After the archive expires, the [tested source revision](https://github.com/meow-at-me/window-dimmer/tree/65389ca8805607153569151bd2e8b3282b6358fe) remains available. To build it, follow **Build from source and run tests** below and run `git switch --detach 65389ca8805607153569151bd2e8b3282b6358fe` in the new clone before running `.\build.ps1`. A local rebuild can have different file hashes.
 
 ## Troubleshooting
 
@@ -147,6 +148,7 @@ After the archive expires, the [tested source revision](https://github.com/meow-
 | --- | --- |
 | The wheel scrolls the page instead | Check that dimming is active, the wheel shortcut is enabled, and you are holding only the selected pair of keys. Try the slider to check whether the window is supported. |
 | The wrong window changes | Mouse shortcuts follow the pointer. Keyboard shortcuts follow the active window. Click the intended window before using the keyboard. |
+| Media Player appears as Windows | Check the title next to **Windows**. Earlier versions show this name for apps that share a Windows host. In 0.1.4 it can still appear while the player starts or if Windows hides its app identity. Keep the panel open for the next refresh (about two seconds). You can still adjust that row. |
 | A window is missing | Open it on the current desktop, then reopen the panel. Background processes, most floating tools, shell surfaces and windows without a title are filtered out. |
 | A keyboard shortcut is unavailable | Choose another keyboard combination in Settings. Another application may already own the current one. |
 | Typing pauses or the screen flashes | Right-click the tray icon and choose **Pause dimming**. This hides adjustments and releases shortcuts. If it continues, choose **Quit Window Dimmer**. Note which app had focus and whether a percentage indicator or the main panel appeared. A screen recording can miss effects that Windows excludes from capture. |
