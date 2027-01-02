@@ -5,7 +5,7 @@ on:
       suite:
         description: Tests to run on an isolated Windows desktop
         type: choice
-        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost, cycles, history]
+        options: [checks, compare, frames, stress, apps, soak, panels, engines, live, menu, trace, tuning, backlog, repaint, panelidle, dispatch, gpu, observe, sharing, cover, stamp, uncover, reapply, keys, keyed, sliders, filter, paint, present, dynamic, quick, fastfilter, pair, heap, startup, indicator, loading, typing, worker, trayfocus, workerqa, restoreload, nativeclock, shiftpaint, multiclock, idlecost, cycles, history, coldstart]
         default: checks
       benchmark:
         description: Compare the published EXE with the candidate on this runner
@@ -131,6 +131,7 @@ jobs:
            || inputs.suite == 'typing' && '["default","unbound-ctrl"]'
            || inputs.suite == 'trayfocus' && '["control","fixed"]'
            || inputs.suite == 'workerqa' && '["ordering","cost"]'
+           || inputs.suite == 'coldstart' && '["current","loader","worker","worker-guard","current-input","loader-input","worker-input"]'
            || inputs.suite == 'restoreload' && '["current","worker"]'
            || (inputs.suite == 'nativeclock' || inputs.suite == 'multiclock') && '["cost","pixels"]'
            || inputs.suite == 'shiftpaint' && '["source","timing"]'
@@ -482,12 +483,12 @@ jobs:
           if ($env:DIMMER_ORDER -eq 'reverse') { [array]::Reverse($order) }
           .\experiments\qa\PanelMemory.ps1 -Builds $order
       - name: Locate the first panel delay on a fresh desktop and a second launch
-        if: inputs.suite == 'startup' || inputs.suite == 'loading' || inputs.suite == 'restoreload' || (inputs.suite == 'worker' && (matrix.mode == 'worker' || matrix.mode == 'current'))
+        if: inputs.suite == 'coldstart' || inputs.suite == 'startup' || inputs.suite == 'loading' || inputs.suite == 'restoreload' || (inputs.suite == 'worker' && (matrix.mode == 'worker' || matrix.mode == 'current'))
         env:
           DIMMER_RUNNER: ${{ runner.environment }}
           DIMMER_BUILD: ${{ matrix.mode }}
           DIMMER_LOADING: ${{ inputs.suite != 'startup' }}
-          DIMMER_RESTORES: ${{ inputs.suite == 'restoreload' }}
+          DIMMER_RESTORES: ${{ inputs.suite == 'restoreload' || (inputs.suite == 'coldstart' && !endsWith(matrix.mode, '-input')) }}
         run: |
           . .\experiments\qa\PanelStart.ps1
           if ($env:DIMMER_BUILD -eq 'previous') {
@@ -498,9 +499,12 @@ jobs:
             Copy-Item previous/artifacts/release/WindowDimmer.exe $dir.FullName
           } else {
             Set-PanelTrace -Base $env:GITHUB_WORKSPACE
-            if ($env:DIMMER_BUILD -eq 'worker') {
+            if ($env:DIMMER_BUILD -like 'worker*') {
               . .\experiments\performance\worker\Worker.ps1
               Set-WorkerTrial -Base $env:GITHUB_WORKSPACE
+            }
+            if ($env:DIMMER_BUILD -like 'loader*' -or $env:DIMMER_BUILD -eq 'worker-guard') {
+              .\experiments\qa\ColdStart.ps1
             }
             if ($env:DIMMER_BUILD -in 'defer','prepared') {
               $hostCode = Get-Content src/App.xaml.cs -Raw
