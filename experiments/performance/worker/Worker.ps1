@@ -62,6 +62,14 @@ if (_brightness is WorkerBrightness worker && (cmd.action == "indicator" || cmd.
             }
             $code = $code.Replace($key, $edits[$file][$key])
         }
+        if ($file -eq 'Brightness.cs') {
+            # Only the successful Set path identifies one dirty target.
+            # Pause, removal and reset must still publish full snapshots.
+            $parts = [regex]::Split($code, [regex]::Escape('Changed?.Invoke();'))
+            if ($parts.Length -ne 5 -or !$parts[0].Contains('public void Set(Target target, int value)') -or
+                !$parts[1].Contains('private void Warn(string message)')) { throw 'Unexpected brightness notifications' }
+            $code = $parts[0] + 'Notify(target);' + ($parts[1..4] -join 'Notify();')
+        }
         $patched[$item.FullName] = $code
     }
     Copy-Item -LiteralPath "$PSScriptRoot\WorkerBrightness.cs" -Destination $worker

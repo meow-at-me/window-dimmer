@@ -245,6 +245,56 @@ internal static partial class Program
             var other = new Target(b.Handle, (uint)Environment.ProcessId, GetWindowThreadProcessId(b.Handle, out _));
             rows.Add(new(other, "Fixture", "Other", null));
             panel.Reload();
+            worker.Reset();
+            Verify(100, "");
+            // Drive the owner directly, as wheel callbacks do. Calling worker.Set
+            // for every edit would acknowledge each change before the UI wakeup.
+            (int, int, int) View() => (worker.Level(target), worker.Level(other), worker.Count);
+            List<(int, int, int)> snapshots = [];
+            void Record() => snapshots.Add(View());
+            void Batch(string name, Action edit, (int, int, int) expected, (int, int, int)? ack = null)
+            {
+                var before = View();
+                snapshots.Clear();
+                edit();
+                var native = owner.Invoke(() => (engine.Level(target), engine.Level(other), engine.Count));
+                Check(snapshots.Count == 0 && View() == (ack ?? before) && native == expected,
+                    $"blocked UI retains acknowledged levels during {name}");
+                Until(() => snapshots.Count > 0, $"worker delivery after {name}");
+                Check(snapshots.Count == 1 && snapshots[0] == expected && View() == expected &&
+                    !owner.Invoke(() => Inspect<bool>(worker, "_pending")),
+                    $"single worker notification delivers the latest levels after {name}");
+            }
+            worker.Changed += Record;
+            try
+            {
+                Batch("repeated edits", () => owner.Invoke(() =>
+                {
+                    engine.Set(target, 90); engine.Set(target, 80); engine.Set(target, 75);
+                }), (75, 100, 1));
+                Batch("mixed edits", () => owner.Invoke(() =>
+                {
+                    engine.Set(target, 70); engine.Set(other, 85);
+                    engine.Set(target, 65); engine.Set(other, 80);
+                }), (65, 80, 2));
+                Batch("slider between queued edits", () =>
+                {
+                    owner.Invoke(() => engine.Set(other, 75));
+                    worker.Set(target, 55);
+                    owner.Invoke(() => engine.Set(other, 70));
+                }, (55, 70, 2), (55, 75, 2));
+                Batch("removal", () => owner.Invoke(() =>
+                {
+                    engine.Set(target, 60); engine.Set(target, 100); engine.Set(other, 55);
+                }), (100, 55, 1));
+                Batch("reset and recovery", () =>
+                {
+                    owner.Invoke(() => { engine.Set(target, 45); engine.Set(other, 50); });
+                    worker.Reset();
+                    owner.Invoke(() => { engine.Set(other, 90); engine.Set(other, 85); });
+                }, (100, 85, 1), (100, 100, 0));
+            }
+            finally { worker.Changed -= Record; }
             bool transitions = true;
             foreach (var (cross, generalFailure) in new[] { (false, false), (true, false), (false, true) })
             {

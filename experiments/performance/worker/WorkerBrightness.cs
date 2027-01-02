@@ -26,6 +26,14 @@ internal interface IPanelBrightness : IDisposable
 
 internal sealed partial class Brightness
 {
+    internal event Action<Target>? WorkerChanged;
+
+    private void Notify(Target edited = default)
+    {
+        WorkerChanged?.Invoke(edited);
+        Changed?.Invoke();
+    }
+
     internal void CopyLevels(Dictionary<Target, int> levels)
     {
         _dispatcher.VerifyAccess();
@@ -77,6 +85,8 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private readonly Lock _gate = new();
     private State _view = new(), _next = new();
     private bool _fresh, _pending;
+    private Target _edited;
+    private int _level;
     private string? _firstError;
     private List<string>? _laterErrors;
 
@@ -104,7 +114,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
         {
             _engine = new Brightness();
             _input = new Shortcuts(Change);
-            _engine.Changed += Publish;
+            _engine.WorkerChanged += Publish;
             _engine.Error += OnError;
         }, DispatcherPriority.Normal, CancellationToken.None, Timeout);
         try { _notifications.CreateHandle(new CreateParams { Parent = -3 }); } // HWND_MESSAGE
@@ -125,6 +135,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
     // subsequent slider edit, reset, pause or change of shortcut bindings.
     private void Commit(Action write)
     {
+        if (_stopping) return;
         _owner.Invoke(write, DispatcherPriority.Normal, CancellationToken.None, Timeout);
         // Acknowledge the applied edit now. Its queued notification must not
         // swap the old view back in or consume a pending error prematurely.
@@ -134,12 +145,19 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private void TakeLatest()
     {
         if (!_fresh) return;
-        (_view, _next) = (_next, _view);
+        if (_edited == default) (_view, _next) = (_next, _view);
+        else
+        {
+            _view.Levels[_edited] = _level;
+            _view.Paused = _next.Paused;
+            _view.Warning = _next.Warning;
+        }
         _fresh = false;
     }
 
     internal (bool Keys, bool Wheel) Configure(Settings source)
     {
+        if (_stopping) return (false, false);
         var copy = new Settings { Keys = source.Keys, Wheel = source.Wheel,
             Theme = source.Theme, ShowLevel = source.ShowLevel };
         return _owner.Invoke(() =>
@@ -178,12 +196,12 @@ internal sealed class WorkerBrightness : IPanelBrightness
     private void OnError(string message)
     {
         if (message.Length != 0) _popup?.Dismiss();
-        Publish(message);
+        Publish(default, message);
     }
 
-    private void Publish() => Publish(null);
+    private void Publish(Target edited) => Publish(edited, null);
 
-    private void Publish(string? error)
+    private void Publish(Target edited, string? error)
     {
         if (_stopping) return;
         if (_inputPaused != _engine.Paused)
@@ -191,9 +209,23 @@ internal sealed class WorkerBrightness : IPanelBrightness
             _popup?.Dismiss();
             ApplyInput();
         }
+        int level = edited == default ? 100 : _engine.Level(edited);
         lock (_gate)
         {
-            _engine.CopyLevels(_next.Levels);
+            // Keep one edit inline until the UI takes it. A second target
+            // promotes the pending batch to a full snapshot exactly once.
+            // Subsequent edits patch that snapshot without touching _view.
+            if (level == 100 || (_fresh && _edited != default && _edited != edited))
+            {
+                _engine.CopyLevels(_next.Levels);
+                _edited = default;
+            }
+            else if (_fresh && _edited == default) _next.Levels[edited] = level;
+            else
+            {
+                _edited = edited;
+                _level = level;
+            }
             _next.Paused = _engine.Paused;
             _next.Warning = _engine.Warning;
             _fresh = true;
@@ -208,7 +240,8 @@ internal sealed class WorkerBrightness : IPanelBrightness
             if (_pending) return;
             _pending = true;
         }
-        if (!_notifications.Post()) _ui.BeginInvoke(DispatcherPriority.Normal, _deliver);
+        if (!_stopping && !_notifications.Post() && !_ui.HasShutdownStarted)
+            _ui.BeginInvoke(DispatcherPriority.Normal, _deliver);
     }
 
     private void Deliver()
@@ -249,7 +282,7 @@ internal sealed class WorkerBrightness : IPanelBrightness
         {
             _owner.Invoke(() =>
             {
-                _engine.Changed -= Publish;
+                _engine.WorkerChanged -= Publish;
                 _engine.Error -= OnError;
                 try { _input.Dispose(); }
                 finally
