@@ -2,7 +2,7 @@
 param([switch] $Tuning, [switch] $Repaint, [switch] $Observe, [switch] $Stamp, [switch] $Reapply,
       [switch] $Keyed, [switch] $Paint, [switch] $Present, [switch] $Dynamic, [switch] $QuickCover,
       [switch] $Indicator, [switch] $FastFilter, [switch] $NativeClock, [switch] $ShiftPaint,
-      [switch] $MultiClock, [switch] $IdleCost)
+      [switch] $MultiClock, [switch] $IdleCost, [switch] $AtPaint)
 $ErrorActionPreference = 'Stop'
 if ($env:DIMMER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
 $variants = 'control','events','mag','pulse','dwm'
@@ -24,6 +24,7 @@ if ($Dynamic) {
     $variants = 'control','dynamic','prefilter'
     if ($QuickCover) { $variants += 'known' }
     if ($FastFilter) { $variants = 'control','prefilter','eventsfilter','eventpaint','late' }
+    if ($AtPaint) { $variants = 'control','prefilter','atpaint' }
 }
 if ($Indicator) {
     . ./experiments/performance/indicator/Timer.ps1
@@ -172,7 +173,7 @@ function New-RendererBuild([string] $variant) {
         Set-Content $file $new
     }
     if ($Paint) { Set-PaintProbe -Base $base -Variant $variant }
-    if ($variant -in 'dynamic','prefilter','eventsfilter','eventpaint') { Set-DynamicFilter -Base $base -Variant $variant }
+    if ($variant -in 'dynamic','prefilter','eventsfilter','eventpaint','atpaint') { Set-DynamicFilter -Base $base -Variant $variant }
     if ($Indicator) {
         Copy-Item experiments/qa/IndicatorTrial.cs "$base/tests/"
         $file = "$base/tests/Program.cs"
@@ -231,6 +232,10 @@ function Invoke-RendererTrial($name, $pass, $test) {
                     throw 'Missing quick cover trials'
                 }
                 'no quick cover errors or capture leaks'
+            }
+            '--uncover --cover-history --strict' {
+                if (@($lines -match '^COVER-HISTORY SUMMARY ').Count -ne 15) { throw 'Missing cover history trials' }
+                'no incorrect first colors, lost markers or regressions on uncover'
             }
             '--uncover --strict' {
                 if (@($lines -match '^UNCOVER .* n=10/10 ').Count -ne 9 -or
@@ -295,6 +300,8 @@ foreach ($pass in 1,2) {
                  elseif ($NativeClock -or $MultiClock) { '--redraw','--restore','--probe --stamp --strict','--capture --text' }
                  elseif ($ShiftPaint -and $env:DIMMER_PHASE -eq 'source') { '--probe --stamp --strict --await-paint','--probe --stamp --strict' }
                  elseif ($ShiftPaint) { '--restore','--probe --stamp --strict','--capture --text' }
+                 elseif ($AtPaint -and $env:DIMMER_PHASE -eq 'age') { '--uncover --cover-history --strict' }
+                 elseif ($AtPaint -and $env:DIMMER_PHASE -eq 'timing') { '--restore','--latency','--capture --text' }
                  elseif ($QuickCover) {
                     $option = if ($name -eq 'known') { ' --filter' }
                               elseif ($name -eq 'late') { ' --filter-late' } else { '' }

@@ -2,7 +2,7 @@
 function Set-DynamicFilter {
     param(
         [Parameter(Mandatory)][string] $Base,
-        [Parameter(Mandatory)][ValidateSet('dynamic','prefilter','eventsfilter','eventpaint')][string] $Variant
+        [Parameter(Mandatory)][ValidateSet('dynamic','prefilter','eventsfilter','eventpaint','atpaint')][string] $Variant
     )
     $ErrorActionPreference = 'Stop'
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DIMMER_RUNNER -ne 'github-hosted' -or
@@ -140,6 +140,48 @@ __OVERLAP__
     $light = & $once $light '    public void Stop() => _redraw.Stop();' $stop
     $light = & $once $light '        return SetWindowPos(_control, 0, 0, 0, 1, 1,' '        return !_filterFailed && SetWindowPos(_control, 0, 0, 0, 1, 1,'
 
+    if ($Variant -eq 'atpaint') {
+        # This trial also covers a paint that the control itself requested
+        # between ticks. Never intercept a window owned by another process.
+        $guard = @'
+    private PaintObserver? _observer;
+    private sealed class PaintObserver(Lightness owner) : System.Windows.Forms.NativeWindow
+    {
+        private bool _inside;
+        protected override void WndProc(ref System.Windows.Forms.Message m)
+        {
+            if (!_inside && m.Msg == 15 && !owner._disposed && owner._target != 0 &&
+                IsWindowVisible(owner._host) && GetWindow(owner._target, Prev) == owner._host)
+            {
+                _inside = true;
+                try
+                {
+                    if (!owner.UpdateFilter(owner._target, owner._host, owner._frame))
+                    {
+                        owner._filterFailed = true;
+                        owner.Stop();
+                        ShowWindow(owner._host, 0);
+                    }
+                }
+                finally { _inside = false; }
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    public Lightness(nint host)
+'@
+        $light = & $once $light '    public Lightness(nint host)' $guard
+        $light = & $once $light '            _redraw.Tick += (_, _) =>' @'
+            _observer = new PaintObserver(this);
+            _observer.AssignHandle(_control);
+            _redraw.Tick += (_, _) =>
+'@
+        $light = & $once $light '        _disposed = true;' @'
+        _disposed = true;
+        if (_observer is { } observer && observer.Handle != 0) observer.ReleaseHandle();
+'@
+    }
     if ($Variant -in 'eventsfilter','eventpaint') {
         # Use the existing Render operation. A mixed batch must still run the
         # regular refresh, including any tracked restore or z-order repair.
