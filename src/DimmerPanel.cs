@@ -347,6 +347,7 @@ internal sealed class DimmerPanel : Window
         if (_icons.TryGetValue(path, out string? cached)) return cached;
         try
         {
+            if (WindowCatalog.MediaPlayerIcon(path) is { } logo) return _icons[path] = logo;
             using var icon = System.Drawing.Icon.ExtractAssociatedIcon(path);
             if (icon == null) return null;
             using var bitmap = icon.ToBitmap();

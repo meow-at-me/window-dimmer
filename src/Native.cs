@@ -77,6 +77,7 @@ internal static class Native
     public static void MakePassive(nint hwnd) => SetWindowLongPtr(hwnd, -20, ExStyle(hwnd) | ExToolWindow | ExNoActivate | 0x20);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, nint state);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint FindWindowEx(nint parent, nint after, string name, string? title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(nint window, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(nint window, [Out] char[] text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(nint window, StringBuilder text, int count);

@@ -10,7 +10,7 @@
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <ApplicationIcon>Dimmer.ico</ApplicationIcon>
     <AssemblyName>WindowDimmer</AssemblyName>
-    <Version>0.1.3</Version>
+    <Version>0.1.4</Version>
     <Product>Window Dimmer</Product>
     <Company>meow-at-me</Company>
     <Description>Adjust brightness for individual windows.</Description>

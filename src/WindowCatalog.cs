@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using static WindowDimmer.Native;
 
@@ -12,7 +13,7 @@ internal readonly record struct Target(nint Hwnd, uint Pid, uint ThreadId)
         GetWindowThreadProcessId(Hwnd, out uint pid) == ThreadId && pid == Pid;
 }
 
-internal sealed record WindowItem(Target Target, string Title, string App, string? IconPath);
+internal sealed record WindowItem(Target Target, string Title, string App, string? IconPath, Target Content = default);
 
 internal static class WindowCatalog
 {
@@ -25,8 +26,11 @@ internal static class WindowCatalog
         "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "Xaml_WindowedPopupClass"
     };
 
-    public static Target Identify(nint hwnd, bool allowOwn = false)
+    public static Target Identify(nint hwnd, bool allowOwn = false) => Identify(hwnd, allowOwn, out _);
+
+    private static Target Identify(nint hwnd, bool allowOwn, out bool frame)
     {
+        frame = false;
         if (hwnd == 0 || !IsWindowVisible(hwnd)) return default;
         uint tid = GetWindowThreadProcessId(hwnd, out uint pid);
         if (tid == 0 || (!allowOwn && pid == Environment.ProcessId)) return default;
@@ -38,6 +42,7 @@ internal static class WindowCatalog
         var buffer = _className ??= new char[256];
         int length = GetClassName(hwnd, buffer, buffer.Length);
         if (length == 0 || !AcceptsClass(buffer.AsSpan(0, length), ex)) return default;
+        frame = buffer.AsSpan(0, length).SequenceEqual("ApplicationFrameWindow");
         return new Target(hwnd, pid, tid);
     }
 
@@ -58,26 +63,53 @@ internal static class WindowCatalog
         // Never reopen a process just to read its executable path on every poll.
         // Reuse metadata only while the original window identity is still valid.
         foreach (var item in previous)
-            if (item.IconPath != null && !apps.ContainsKey(item.Target.Pid) && item.Target.Alive)
+            if (item.Content == default && item.IconPath != null && !apps.ContainsKey(item.Target.Pid) && item.Target.Alive)
                 apps.Add(item.Target.Pid, (item.App, item.IconPath));
         var title = new StringBuilder(512);
         EnumWindows((hwnd, _) =>
         {
-            var target = Identify(hwnd);
+            var target = Identify(hwnd, false, out bool frame);
             if (target == default) return true;
             title.Clear();
             GetWindowText(hwnd, title, title.Capacity);
             string caption = title.ToString().Trim();
             if (caption.Length == 0) return true;
-            if (!apps.TryGetValue(target.Pid, out var info))
-            {
-                info = Lookup(target.Pid);
-                apps.Add(target.Pid, info);
-            }
-            windows.Add(new WindowItem(target, caption, info.Name, info.Path));
+            // One ApplicationFrameHost process can display unrelated apps.
+            // Inspect the content window only on panel refresh, never in the input hook.
+            var content = frame ? FrameContent(target) : default;
+            if (content != default)
+                foreach (var old in previous)
+                    if (old.Target == target && old.Content == content && old.IconPath != null)
+                    {
+                        windows.Add(old.Title == caption ? old : old with { Title = caption });
+                        return true;
+                    }
+            windows.Add(Describe(target, caption, content, apps));
             return true;
         }, 0);
         return windows;
+    }
+
+    private static Target FrameContent(Target frame)
+    {
+        nint child = FindWindowEx(frame.Hwnd, 0, "Windows.UI.Core.CoreWindow", null);
+        if (child == 0) return default;
+        uint tid = GetWindowThreadProcessId(child, out uint pid);
+        return tid == 0 || pid == frame.Pid ? default : new Target(child, pid, tid);
+    }
+
+    internal static WindowItem Describe(Target target, string title, Target content,
+        Dictionary<uint, (string Name, string? Path)> apps)
+    {
+        (string Name, string? Path) App(uint pid)
+        {
+            if (!apps.TryGetValue(pid, out var app)) apps.Add(pid, app = Lookup(pid));
+            return app;
+        }
+
+        var info = content != default && App(content.Pid) is { Name: "Media Player" } player
+            ? player : App(target.Pid);
+        return new WindowItem(target, title, info.Name, info.Path, content);
     }
 
     private static (string, string?) Lookup(uint pid)
@@ -93,12 +125,34 @@ internal static class WindowCatalog
                 "chrome" => "Chrome", "msedge" => "Microsoft Edge", "kakaotalk" => "KakaoTalk",
                 "powerpnt" => "PowerPoint", "winword" => "Word", "excel" => "Excel",
                 "explorer" => "File Explorer", "notepad" => "Notepad", "code" => "Visual Studio Code",
-                "applicationframehost" => "Windows", "firefox" => "Firefox", _ => process
+                "microsoft.media.player" => "Media Player", "applicationframehost" => "Windows",
+                "firefox" => "Firefox", _ => process
             };
             path = app.MainModule?.FileName;
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or
             System.ComponentModel.Win32Exception or NotSupportedException) { }
         return (name, path);
+    }
+
+    // The packaged player EXE has a generic icon. Its Start menu asset ships
+    // beside the EXE, in a versioned directory that changes on Store updates.
+    internal static string? MediaPlayerIcon(string path)
+    {
+        if (!path.EndsWith(@"\Microsoft.Media.Player.exe", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(@"\\", StringComparison.Ordinal) || Path.GetDirectoryName(path) is not { } folder ||
+            !Path.GetFileName(folder).StartsWith("Microsoft.ZuneMusic_", StringComparison.OrdinalIgnoreCase))
+            return null;
+        try
+        {
+            using var asset = File.OpenRead(Path.Combine(folder, @"Assets\MediaPlayerAppList.targetsize-40.png"));
+            if (asset.Length is < 24 or > 16384) return null;
+            byte[] png = new byte[asset.Length];
+            asset.ReadExactly(png);
+            ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
+            if (!png.AsSpan().StartsWith(signature)) return null;
+            return "data:image/png;base64," + Convert.ToBase64String(png);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 }

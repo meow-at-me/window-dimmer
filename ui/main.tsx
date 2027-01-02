@@ -75,7 +75,7 @@ const WindowControl = memo(function WindowControl({ item, paused }: { item: Item
 function Keys({ state }: { state: State }) {
   const wheel = state.wheel !== "Off" && state.wheelReady !== false
   const mods = wheel ? state.wheel : state.keysReady === false ? "Off" : state.keys
-  if (state.settings) return <span>Window Dimmer 0.1.3</span>
+  if (state.settings) return <span>Window Dimmer 0.1.4</span>
   if (state.paused) return <span>Dimming paused</span>
   if (mods === "Off") return <span>{state.count} adjusted</span>
   return <Tip text={wheel ? "Hold both keys and scroll over a window. Middle-click to reset." : "Adjust the active window. Press Home with the same keys to reset."}>

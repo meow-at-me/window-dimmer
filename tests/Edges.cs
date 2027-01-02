@@ -22,10 +22,39 @@ internal static partial class Program
         Console.WriteLine((success ? "PASS " : "FAIL ") + name);
     }
 
+    private static void HostedWindowEdges()
+    {
+        const string hostPath = @"C:\Windows\System32\ApplicationFrameHost.exe";
+        const string playerPath = @"C:\Apps\Microsoft.Media.Player.exe";
+        var apps = new Dictionary<uint, (string Name, string? Path)>
+        {
+            [10] = ("Windows", hostPath),
+            [20] = ("Media Player", playerPath),
+            [30] = ("Other", @"C:\Apps\Other.exe")
+        };
+        var frame = new Target(1, 10, 11);
+        var sibling = new Target(2, 10, 12);
+        var content = new Target(3, 20, 21);
+        var player = WindowCatalog.Describe(frame, "Track", content, apps);
+        Expect(player == new WindowItem(frame, "Track", "Media Player", playerPath, content),
+            "hosted player keeps the frame target and title with player metadata");
+        var other = new Target(4, 30, 31);
+        Expect(WindowCatalog.Describe(sibling, "Other", other, apps) ==
+            new WindowItem(sibling, "Other", "Windows", hostPath, other),
+            "another frame in the same host process does not inherit player metadata");
+        Expect(WindowCatalog.Describe(frame, "Track", default, apps) ==
+            new WindowItem(frame, "Track", "Windows", hostPath),
+            "missing player child restores host metadata");
+        Expect(WindowCatalog.AcceptsClass("ApplicationFrameWindow", 0) &&
+            !WindowCatalog.AcceptsClass("Windows.UI.Core.CoreWindow", ExAppWindow),
+            "only the outer application frame is eligible for adjustment");
+    }
+
     private static void Edges()
     {
         SettingsEdges();
         PlacementEdges();
+        HostedWindowEdges();
         var bad = new Target((nint)(-12345), 0, 0);
         Expect(!bad.Alive, "reject stale handle with no owner");
         using var brightness = new Brightness();

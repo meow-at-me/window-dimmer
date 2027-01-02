@@ -698,5 +698,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check SHA256SUMS.txt
-          gh release create v0.1.3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "Window Dimmer 0.1.3" --generate-notes WindowDimmer.exe WindowDimmer-Setup-x64.msi SHA256SUMS.txt
+          gh release create v0.1.4 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Window Dimmer 0.1.4" --generate-notes WindowDimmer.exe WindowDimmer-Setup-x64.msi SHA256SUMS.txt
