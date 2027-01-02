@@ -1,5 +1,7 @@
 # Restore and input experiments
 
+The [newest report](optimization/startup.md) covers the dedicated dispatcher and paint filter in the experimental 0.1.3 package. The comparisons below describe earlier revisions unless specified.
+
 These tests run on disposable Windows desktops. The test harness and experimental renderers stay out of the packaged application. The candidate adds no runtime dependencies. Only the synthetic pixel tests can opt out of capture exclusion to measure the local effect.
 
 **Release decision — hold.** The new path moves the layer into place faster. At 125% a changing window can briefly show the wrong color, sometimes consistent with a previous image. The latest published release has a related problem. For a meeting, use a test call and check what the other participant actually sees. If anything looks off, reset affected windows to **100%** and turn off the indicator before sharing.
@@ -637,6 +639,10 @@ gh workflow run windows.yml --ref perf/restore -f suite=compare -f benchmark=fal
 | `restoreload` | Restore a 125% test window 40 times as the first panel opens, while another test window retains focus. Compare the host and the isolated worker across two launches. Trace the triggering WinEvent, follow calls and mode of recovery with a shared performance counter. |
 | `workerqa` | Check the native worker’s command order, capture refusal, cleanup, allocations and dispatch latency with one and 50 targets. |
 | `idlecost` | Compare allocation per wheel packet, paused controller cost, destruction while paused, resumption and delivered panel rows in both orders against 8331565. |
+| `history` | Verify both foreground paint colors before moving the cover. Distinguish the old cover from the last confirmed color at three requested dwell times. |
+| `coldstart` | Compare the original UI dispatcher, an early version lookup, the worker and a shorter emergency retry. Run a separate series of 40 directed hotkeys during panel creation. |
+| `backdrop` | Calibrate two public compositor brushes and check fixed positive controls. Only the test project builds the C++ helper. |
+| `atpaint` | Compare unfiltered, scheduled and paint-time filters during quick reveals, changing covers, text capture and restore. Inspect each job for dwell timing misses. |
 | `cycles` | Run 2,880 rapid adjustments and 480 pause/resume transitions per VM. This accelerated test has no eight-hour duration claim. |
 | `shiftpaint` | Move the first redraw on an unchanged restore. Compare marked content before and after a synthetic paint acknowledgment and check protected timing separately. |
 | `multiclock` | Inspect clock ownership and per-window paint gaps for one, two and eight brightened windows. Remove one test layer and check recovery, then measure pixels in a separate VM. |

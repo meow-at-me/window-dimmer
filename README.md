@@ -1,12 +1,12 @@
 # Window Dimmer
 
-> **Experimental branch.** The links below install the published version. This branch is on hold. **Version 0.1.2 and the experimental build** can briefly show the wrong color above 100% after restoring a window or moving another window away. For sensitive content, keep the level at **100% or lower**. Click a window’s percentage to return to **100%**. See [restore and input results](docs/restore-tests.md) for the measurements and limits.
+> **Experimental branch.** The main download buttons install **0.1.2**. See [installing the experimental build](#installing-the-experimental-build) for **0.1.3**. A brightened window can briefly show old content when you restore it. In 0.1.2 you may also see the color of a window that just moved away. For sensitive content, keep the level at **100% or lower**. Click a window’s percentage to return to **100%**. See [the latest measurements](docs/optimization/startup.md) for details and limitations.
 >
 > If a menu opens after you use the wheel, release both keys and press `Esc` to close the menu. In **Settings → Mouse wheel**, choose **Ctrl + Shift** or **Off**. Pressing Shift before Alt can open a Windows menu even with the wheel shortcut off. Version 0.1.2 starts with **Alt + Shift**. The experimental build defaults to **Ctrl + Shift** and keeps any saved choice.
 
 Dim a bright PDF to 60%, leave a video at 100%, and brighten a dark editor to 125%. Even two windows of the same app can have different levels. Your laptop's display brightness stays where you set it.
 
-**[Download the Windows installer](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer-Setup-x64.msi)** · [Portable EXE](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer.exe) · [Release notes and checksums](https://github.com/meow-at-me/window-dimmer/releases/latest)
+**[Download the 0.1.2 Windows installer](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer-Setup-x64.msi)** · [0.1.2 portable EXE](https://github.com/meow-at-me/window-dimmer/releases/latest/download/WindowDimmer.exe) · [Release notes and checksums](https://github.com/meow-at-me/window-dimmer/releases/latest)
 
 ![Window Dimmer in Light and Dark modes. Two Chrome windows have independent levels, alongside KakaoTalk and Edge.](docs/preview.png)
 
@@ -14,7 +14,7 @@ For 64-bit Windows 11 or Windows 10 version 2004 and later. Tested on Windows 11
 
 ## Try it in a minute
 
-1. **Choose one download.** For a regular installation, open `WindowDimmer-Setup-x64.msi` and launch **Window Dimmer** from the Start menu. To try it without installing, save `WindowDimmer.exe` in a folder you plan to keep and run it there.
+1. **Open Window Dimmer.** If it is already installed, search for **Window Dimmer** in Start. For a new installation, open `WindowDimmer-Setup-x64.msi` and launch **Window Dimmer** from the Start menu. To try it without installing, save `WindowDimmer.exe` in a folder you plan to keep and run it there.
 2. **Open two windows.** In Chrome or Edge, press `Ctrl + N` to open a separate window. Place the two windows side by side.
 3. **Dim just one.** In **Settings → Mouse wheel**, choose **Ctrl + Shift**. Point at the first window, hold `Ctrl + Shift` and scroll down. Each notch lowers its level by 5 percentage points. The other window stays at 100%.
 4. **Restore it.** Hold the same keys and press the mouse wheel like a button. You can also click the percentage next to the window in the panel.
@@ -67,7 +67,7 @@ Each top-level window gets its own level. Switching browser tabs, moving the win
 | **PowerPoint** | Dim one presentation to 60% and leave another bright. Starting a slide show opens a separate window at 100%. During the show, point at the slide and use your mouse wheel shortcut. Press `Esc` to end the show. Your editing window keeps its previous level. |
 | **Word and Excel** | Use the row for the document or workbook you want to dim. You can keep editing while the window is dimmed. Click its percentage in Window Dimmer to restore 100%. |
 
-[Earlier tests](docs/verification.md) covered PowerPoint's windowed and full-screen shows on one display. The [latest Windows run](docs/optimization/README.md#packaged-application) skipped Office and verified VS Code and Obsidian. If you use Presenter View or screen sharing, check what the audience sees before presenting.
+[Earlier tests](docs/verification.md) covered PowerPoint's windowed and full-screen shows on one display. The [recent application tests](docs/optimization/startup.md#checks-on-the-candidate) verified VS Code and Obsidian but skipped Office. If you use Presenter View or screen sharing, check what the audience sees before presenting.
 
 ### Sharing your screen
 
@@ -122,6 +122,25 @@ Get-FileHash .\WindowDimmer.exe -Algorithm SHA256
 - **Remove a portable copy** — Turn off **Launch at sign-in**, quit the app, and delete the EXE.
 - **Forget preferences** — After removing the app, you can delete the remaining `%LOCALAPPDATA%\WindowDimmer` folder to clear preferences and the WebView2 profile.
 
+### Installing the experimental build
+
+If you already installed the test build, open **Window Dimmer → Settings** and look for **Window Dimmer 0.1.3** at the bottom. [Try the controls](#try-it-in-a-minute).
+
+The 0.1.3 installer upgrades an existing 0.1.2 installation. To keep 0.1.2 installed, quit it from the tray and run the extracted `WindowDimmer.exe` instead. Both versions share preferences.
+
+1. Sign in to GitHub and download the [windows-x64 ZIP for 0.1.3](https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071/artifacts/18454695997). You can also find it [under **Artifacts**](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/downloading-workflow-artifacts) in the [Windows build for `f696e46`](https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071). The download expires on January 5, 2027 at 08:08 UTC. Installed copies keep working.
+2. Select **Extract All**. The archive contains an installer, a standalone EXE and a checksum file. Use the MSI for a Start menu shortcut. You only need to install once.
+3. The files are unsigned. Open PowerShell in the extracted folder and run `(Get-FileHash .\WindowDimmer-Setup-x64.msi -Algorithm SHA256).Hash`. Match the result to the MSI row below, ignoring letter case. If you chose the portable EXE, use its file name and row. Stop if the hash differs.
+4. Quit any running copy. Double-click **WindowDimmer-Setup-x64.msi**. Search for **Window Dimmer** in Start and open it. The installer does not start the app or enable sign-in launch.
+5. Check the version in the app’s **Settings**. To remove it, quit from the tray, open **Windows Settings → Apps**, find **Window Dimmer** and select **Uninstall**. Uninstall 0.1.3 before reinstalling 0.1.2.
+
+| File in the ZIP | SHA-256 from the build log |
+| --- | --- |
+| `WindowDimmer-Setup-x64.msi` | `2e67505b88ec0287ec318093faed16bbe80abfad5711595e2b3301c5c790036c` |
+| `WindowDimmer.exe` | `d65970c1f60fa6dfa4dac743a60bd7d56019635def31cad299b376ad8a42546c` |
+
+After the archive expires, the [tested source revision](https://github.com/meow-at-me/window-dimmer/tree/f696e46b4a7e6118c716862d1a5e0c1c4775f274) remains available. To build it, follow **Build from source and run tests** below and run `git switch --detach f696e46b4a7e6118c716862d1a5e0c1c4775f274` in the new clone before running `.\build.ps1`. A local rebuild can have different file hashes.
+
 ## Troubleshooting
 
 | Symptom | Try this |
@@ -147,7 +166,9 @@ Version 0.1.2 adds a test for keyboard focus while a panel loads or a shortcut s
 
 Version 0.1.1 was tested on Windows 11 x64 with real VS Code, Obsidian, PowerPoint, Word, Excel, Chrome and Edge windows. Tests also covered overlapping windows, changed window shapes, shortcut conflicts, damaged settings and recovery when the full panel fails. See [what was measured, simulated and left untested](docs/verification.md).
 
-The next round of testing focuses on four areas.
+In [0.1.3 tests](docs/optimization/startup.md), the first brightness command during panel startup took 14 ms on the new worker. A window at 125% still showed a stale image on 17 of 30 first readings after its content changed while minimized. At 50% and 100%, all 30 first readings per level were correct.
+
+Four other areas need more testing.
 
 1. **Mixed display scaling.** Move a dimmed window between displays at different scales, then maximize it. Check all four edges and watch for a delay during fast movement.
 2. **Messaging and special windows.** Test individual KakaoTalk chats, floating tools and menus. Report any dark area that remains after its window is hidden.
@@ -158,21 +179,21 @@ The next round of testing focuses on four areas.
 
 ## How it works
 
-A C# desktop process tracks native window handles. It positions a click-through, non-activating layer immediately above each target and follows changes in position and stacking order. Dimming uses translucent black. Brightening uses a [Windows magnifier control](https://learn.microsoft.com/en-us/windows/win32/winauto/magapi/magapi-intro) at 1:1 scale to blend a color-adjusted view of the window's screen region with the original. This uses more graphics resources than dimming. The app never saves or uploads those frames.
+A C# desktop process tracks native window handles. The development build uses a dedicated thread to process brightness shortcuts and window events while the panel loads. It positions a click-through, non-activating layer immediately above each target and follows changes in position and stacking order. Dimming uses translucent black. Brightening uses a [Windows magnifier control](https://learn.microsoft.com/en-us/windows/win32/winauto/magapi/magapi-intro) at 1:1 scale to blend a color-adjusted view of the window's screen region with the original. This uses more graphics resources than dimming. The app never saves or uploads those frames. In the development build, a paint filter excludes windows above the source so their colors are less likely to linger.
 
 The tray panel uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.shadcn.com/). Its [Slider](ui/components/ui/slider.tsx), [Switch](ui/components/ui/switch.tsx), buttons, tabs, tooltips, separators and key labels come from the shadcn registry. The build embeds the panel, fonts and styles into the EXE. WebView2 displays the local page. Window titles and icons are used to populate the list in memory. Window Dimmer does not upload window contents or store a browsing history.
 
 ### Memory and startup
 
-See the [optimization follow-up](docs/optimization/README.md) for the latest wheel, pause and restore measurements, including cases that failed. In the latest run, the tray used **11.9 MiB** before the first panel open. The full panel used **95.6 MiB** including WebView2. After 50 seconds hidden, that fell to **24.2 MiB**. The following figures are from the earlier baseline.
+See [startup, memory and remaining issues](docs/optimization/startup.md#cost-and-limits) for the current development build. The following figures are from the earlier baseline.
 
-On this branch, keeping two windows at 50% and 125% used about **13–14 MiB** of private working set before the panel had ever opened. Opening the panel raised the total to about **100–108 MiB**. With both windows still adjusted, it fell to **26–36 MiB** after the panel had been hidden for 50 seconds. These [two Windows VM measurements](docs/restore-tests.md#two-adjusted-windows-with-the-panel-hidden) include the app and its WebView2 children. They exclude Windows compositor memory and GPU surfaces.
+In the earlier build, keeping two windows at 50% and 125% used about **13–14 MiB** of private working set before the panel had ever opened. Opening the panel raised the total to about **100–108 MiB**. With both windows still adjusted, it fell to **26–36 MiB** after the panel had been hidden for 50 seconds. These [two Windows VM measurements](docs/restore-tests.md#two-adjusted-windows-with-the-panel-hidden) include the app and its WebView2 children. They exclude Windows compositor memory and GPU surfaces.
 
 For longer sessions, the [four-hour brightening test](docs/restore-tests.md#what-the-long-sessions-cover) reached **96.1 MiB** of private committed memory. That figure includes the test windows and counts memory Windows has committed even if it is no longer resident. We have yet to measure four hours of resident memory in the packaged app.
 
 For the lightest start, enable **Launch at sign-in** and use the shortcuts. The app starts in the tray without loading the browser. For a manual tray-only start, run `.\WindowDimmer.exe --background` in PowerShell.
 
-Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open needs to start the browser again. On a fresh Windows test desktop the first panel took several seconds to become interactive. Your existing levels stay applied. New adjustments may take longer while the panel loads.
+Opening the full panel starts WebView2. When you hide it, Window Dimmer clears the list of titles and icons and asks WebView2 to sleep. Reopen it within 45 seconds to reuse the panel. After that, the app releases WebView2. The next open needs to start the browser again. On a fresh Windows test desktop the 0.1.3 slider was ready in a median of 1.43 seconds. Your existing levels stay applied. This build handles shortcuts while the panel loads.
 
 The indicator uses a small native bitmap. Shortcuts and the indicator work without opening the panel. Windows loads code directly from the portable file to reduce private memory. The installer compresses the same EXE for download. See [memory and launch measurements](docs/verification.md) for results and limitations.
 

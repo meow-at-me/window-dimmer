@@ -1,5 +1,7 @@
 # Window Dimmer performance follow-up
 
+> This report documents the earlier experiments through `ec5f164`. See [cold startup and overlapping windows](startup.md) for the later integration of the worker and paint filter.
+
 [Back to the guide](../../README.md) · [Earlier experiments](../restore-tests.md) · [QA results](manifest.json)
 
 **Release on hold.** These changes are on `perf/restore`. The installer still provides 0.1.2. For a window where a flash would be disruptive, stay at or below **100%**. Test a screen share on a receiving device before an important call.

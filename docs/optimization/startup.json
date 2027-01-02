@@ -1,0 +1,420 @@
+{
+  "version": 1,
+  "title": "Window Dimmer 0.1.3 startup and paint regressions",
+  "revision": "f696e46 with earlier experiments identified in startup.md",
+  "environment": "GitHub-hosted Windows 2025 x64, synthetic windows, virtual GPU. Per-user installer verification on a separate Windows PC.",
+  "cases": [
+    {
+      "id": "WD-04",
+      "title": "Coalesced worker updates",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run workerqa ordering. Check the acknowledged pair and number of notifications."
+      ],
+      "expected": [
+        "Keep acknowledgment order across a paused UI, a target switch, a reset, capture refusal and shutdown."
+      ],
+      "status": "PASS",
+      "actual": "All five mixed batches delivered a single current view, every distinct warning was delivered in order and shutdown released the native windows.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269599981"
+      ]
+    },
+    {
+      "id": "WD-05",
+      "title": "Worker CPU and correctness",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run workerqa cost with the owner and window counts varied."
+      ],
+      "expected": [
+        "Deliver 10,000 edits per condition with zero wrong or stale values."
+      ],
+      "status": "PASS",
+      "actual": "All four worker conditions passed. With 50 targets and a responsive UI, the harness used 3.14 CPU seconds versus 2.44 on the original dispatcher.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269599981"
+      ]
+    },
+    {
+      "id": "WD-11",
+      "title": "Original screen-share colors at the receiving end",
+      "priority": "high",
+      "preconditions": [
+        "Isolated Windows environment"
+      ],
+      "steps": [
+        "Inspect the calibrated source and text in a two-device call."
+      ],
+      "expected": [
+        "A remote participant sees original pixels for both monitor and application sharing."
+      ],
+      "status": "NOT_RUN",
+      "reason": "Local capture does not include a remote Zoom or Meet participant.",
+      "evidence": [],
+      "runs": []
+    },
+    {
+      "id": "WD-12",
+      "title": "Tray private working set",
+      "priority": "medium",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run checks with the memory benchmark and inspect the release row."
+      ],
+      "expected": [
+        "Use at most 10 MiB before the panel opens."
+      ],
+      "status": "FAIL",
+      "actual": "The final package used 12.2 MiB at tray idle.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071"
+      ]
+    },
+    {
+      "id": "WD-13",
+      "title": "Laptop battery and physical display",
+      "priority": "medium",
+      "preconditions": [
+        "Isolated Windows environment"
+      ],
+      "steps": [
+        "Use representative physical hardware at multiple refresh rates."
+      ],
+      "expected": [
+        "No visible flashes and no power regression on the target hardware."
+      ],
+      "status": "NOT_RUN",
+      "reason": "The test machines have virtual graphics and no representative panel or battery.",
+      "evidence": [],
+      "runs": []
+    },
+    {
+      "id": "WD-14",
+      "title": "Packaged editor input",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Use live with both key orders for complete Hangul and Latin input. Verify ordinary wheel delivery with shortcuts disabled."
+      ],
+      "expected": [
+        "Keep focus and deliver letters, digits and precomposed Hangul in order."
+      ],
+      "status": "PASS",
+      "actual": "Both shortcut orders retained 1,116 letters and digits and passed simultaneous restore and wheel input.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269606457"
+      ]
+    },
+    {
+      "id": "WD-15",
+      "title": "Capture exclusion in a local Chrome stream",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run sharing twice, once for each capture surface."
+      ],
+      "expected": [
+        "Both window and monitor streams retain original source grays."
+      ],
+      "status": "PASS",
+      "actual": "Both streams passed at original, dimmed, brightened and reset levels, including an active indicator.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269612314"
+      ]
+    },
+    {
+      "id": "WD-16",
+      "title": "VS Code, Obsidian and browser windows",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run apps on the isolated Windows desktop."
+      ],
+      "expected": [
+        "Select each synthetic window independently, return to 100 percent and preserve input."
+      ],
+      "status": "PASS",
+      "actual": "The VS Code and Obsidian suites and browser, media and PDF checks ran on the preceding 4e6df78 build.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269255481"
+      ]
+    },
+    {
+      "id": "WD-17",
+      "title": "Office application windows",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run apps with all three Office applications installed and closed."
+      ],
+      "expected": [
+        "PowerPoint, Excel and Word pass their application tests."
+      ],
+      "status": "BLOCKED",
+      "reason": "Office tests reported unavailable or already open on the temporary runner.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269255481"
+      ]
+    },
+    {
+      "id": "WD-19",
+      "title": "Stress and focus",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run stress on the isolated desktop."
+      ],
+      "expected": [
+        "Deliver every wheel adjustment in order and keep focus in the editor."
+      ],
+      "status": "PASS",
+      "actual": "All 10,000 adjustments, 1,000 switches and 500 rapid panel reopens passed.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269618194"
+      ]
+    },
+    {
+      "id": "WD-20",
+      "title": "Recovery after an occlusion filter failure",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run checks with reset both before and after repair."
+      ],
+      "expected": [
+        "Do not park a failed filter for reuse. Keep capture exclusion on the replacement layer."
+      ],
+      "status": "PASS",
+      "actual": "Both failure paths discarded the failed host, and a subsequent adjustment created a fresh protected layer.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071"
+      ]
+    },
+    {
+      "id": "WD-21",
+      "title": "Changed source while minimized",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run frames and inspect each STAMP result even if the job completes."
+      ],
+      "expected": [
+        "First marked sample shows the latest content at the requested brightness."
+      ],
+      "status": "FAIL",
+      "actual": "17/30 first readings were incorrect at 125%. All 30 eventually settled. Both control levels passed.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269582328"
+      ]
+    },
+    {
+      "id": "WD-22",
+      "title": "Uncover a bright window",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run uncover and history. Inspect all 125% local rows."
+      ],
+      "expected": [
+        "Keep original layer identity and display the correct first marked color."
+      ],
+      "status": "PASS",
+      "actual": "The 125% target passed all 60 long reveals and all 36 two-color reveals.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269588270",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269594094"
+      ]
+    },
+    {
+      "id": "WD-23",
+      "title": "Restore during panel creation",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Compare coldstart controller paths with the shared performance counter."
+      ],
+      "expected": [
+        "Continue handling the source location event during the synchronous browser call."
+      ],
+      "status": "PASS",
+      "actual": "All 80 worker requests took the direct location path. Median 15.59 ms, p95 15.97 ms, maximum 45.69 ms. This verifies placement only.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269570256"
+      ]
+    },
+    {
+      "id": "WD-24",
+      "title": "Protected capture during uncover",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Inspect excluded=True on both desktops."
+      ],
+      "expected": [
+        "The capture retains the original stripe on both protected levels."
+      ],
+      "status": "PASS",
+      "actual": "All 12 first samples per level matched the original in protected GDI captures at 50% and 125%.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269588270"
+      ]
+    },
+    {
+      "id": "WD-25",
+      "title": "Very short occlusion",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run atpaint with black and gray covers. Inspect dwell times independently."
+      ],
+      "expected": [
+        "Verify first color at the requested short holds with no timing misses."
+      ],
+      "status": "INCONCLUSIVE",
+      "reason": "The isolated paint observer had 26 late holds out of 96 local 125% trials. No wrong first samples appeared. This excludes any claim about the shortest transitions.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53268384571"
+      ]
+    },
+    {
+      "id": "WD-26",
+      "title": "Slider interaction",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run sliders. Separate the control from the candidate."
+      ],
+      "expected": [
+        "Keep the latest user selection during drag, key bursts and late replies."
+      ],
+      "status": "PASS",
+      "actual": "All 25 candidate cases passed. A keyboard control timed out on the previous commit before that candidate was evaluated.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269245151",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269576381"
+      ]
+    },
+    {
+      "id": "WD-27",
+      "title": "Per-user install",
+      "priority": "high",
+      "preconditions": [
+        "Clean per-user installation with a matching installer hash and no running copy."
+      ],
+      "steps": [
+        "Run checks and verify the downloaded and installed files before launch."
+      ],
+      "expected": [
+        "Install the same EXE as the verified Windows artifact, keep startup optional and create a working shortcut."
+      ],
+      "status": "PASS",
+      "actual": "Windows verified upgrade and uninstall. The local installation matched the artifact digest and registered a Start menu entry.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269564071"
+      ]
+    },
+    {
+      "id": "WD-28",
+      "title": "Input during first open",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run coldstart and inspect worker-input plus the final slider checks."
+      ],
+      "expected": [
+        "Apply each of 40 requested levels during the first panel open without waiting for browser initialization."
+      ],
+      "status": "PASS",
+      "actual": "The first worker request took 14 ms, with a maximum of 18 ms in the first launch. All requests were verified.",
+      "evidence": [
+        "startup.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53269570256"
+      ]
+    }
+  ]
+}
