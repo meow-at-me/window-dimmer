@@ -67,7 +67,7 @@ Each top-level window gets its own level. Switching browser tabs, moving the win
 | **PowerPoint** | Dim one presentation to 60% and leave another bright. Starting a slide show opens a separate window at 100%. During the show, point at the slide and use your mouse wheel shortcut. Press `Esc` to end the show. Your editing window keeps its previous level. |
 | **Word and Excel** | Use the row for the document or workbook you want to dim. You can keep editing while the window is dimmed. Click its percentage in Window Dimmer to restore 100%. |
 
-PowerPoint's windowed and full-screen shows were checked on one display. If you use Presenter View or screen sharing, check what the audience sees before presenting.
+[Earlier tests](docs/verification.md) covered PowerPoint's windowed and full-screen shows on one display. The [latest Windows run](docs/optimization/README.md#packaged-application) skipped Office and verified VS Code and Obsidian. If you use Presenter View or screen sharing, check what the audience sees before presenting.
 
 ### Sharing your screen
 
@@ -163,6 +163,8 @@ A C# desktop process tracks native window handles. It positions a click-through,
 The tray panel uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.shadcn.com/). Its [Slider](ui/components/ui/slider.tsx), [Switch](ui/components/ui/switch.tsx), buttons, tabs, tooltips, separators and key labels come from the shadcn registry. The build embeds the panel, fonts and styles into the EXE. WebView2 displays the local page. Window titles and icons are used to populate the list in memory. Window Dimmer does not upload window contents or store a browsing history.
 
 ### Memory and startup
+
+See the [optimization follow-up](docs/optimization/README.md) for the latest wheel, pause and restore measurements, including cases that failed. In the latest run, the tray used **11.9 MiB** before the first panel open. The full panel used **95.6 MiB** including WebView2. After 50 seconds hidden, that fell to **24.2 MiB**. The following figures are from the earlier baseline.
 
 On this branch, keeping two windows at 50% and 125% used about **13–14 MiB** of private working set before the panel had ever opened. Opening the panel raised the total to about **100–108 MiB**. With both windows still adjusted, it fell to **26–36 MiB** after the panel had been hidden for 50 seconds. These [two Windows VM measurements](docs/restore-tests.md#two-adjusted-windows-with-the-panel-hidden) include the app and its WebView2 children. They exclude Windows compositor memory and GPU surfaces.
 

@@ -13,9 +13,11 @@ These tests run on disposable Windows desktops. The test harness and experimenta
 | Which work is experimental? | [Native panel comparison](#panel-alternatives), [separate dispatcher](#running-the-controller-on-a-separate-thread) and [filter trials](#discovering-foreground-windows). |
 | How do I reproduce the findings? | [Hosted test instructions](#reproduce-on-a-separate-desktop) and [release criteria](#release-criteria). |
 
+The [optimization follow-up](optimization/README.md) covers precision wheels, pause cleanup, panel reuse, worker notifications, multi-window refresh rates and the timing of real restore events. It also links the [QA manifest](optimization/manifest.json).
+
 ## What changed in the candidate
 
-The [application diff](https://github.com/meow-at-me/window-dimmer/compare/f348f3c...659df16) under `src/` and `ui/` adds 235 lines and removes 97 across 13 files, including version numbers. The package references stay the same. The test suite, instrumentation and alternative renderers run from separate projects or temporary source copies.
+The [earlier application diff](https://github.com/meow-at-me/window-dimmer/compare/f348f3c...659df16) under `src/` and `ui/` adds 235 lines and removes 97 across 13 files, including version numbers. The package references stay the same. The test suite, instrumentation and alternative renderers run from separate projects or temporary source copies.
 
 - A hidden layer gets a chance to follow its target immediately on a restore, show, foreground or location event. The normal queue still handles stacking changes and the 260 ms recovery check remains in place.
 - Minimizing stops the brightening timer. An unchanged source rectangle can resume without resizing the magnifier or binding the source again. Resetting a window still clears its source.
@@ -632,8 +634,12 @@ gh workflow run windows.yml --ref perf/restore -f suite=compare -f benchmark=fal
 | `typing` | Send ordered text to another editor before, during and after opening the panel from the tray process. Use Ctrl + Shift and repeat with the wheel disabled. |
 | `trayfocus` | Switch editors during first panel creation, compare the old and corrected tray activation paths, and require ordinary activation with no switch. |
 | `worker` | Compare the current tray process with an isolated native dispatcher while WebView2 loads, then test the packaged experiment with both modifier orders and the wheel disabled. |
-| `restoreload` | Restore a 125% test window 40 times as the first panel opens, while another test window retains focus. Compare the host and the isolated worker across two launches. |
+| `restoreload` | Restore a 125% test window 40 times as the first panel opens, while another test window retains focus. Compare the host and the isolated worker across two launches. Trace the triggering WinEvent, follow calls and mode of recovery with a shared performance counter. |
 | `workerqa` | Check the native worker’s command order, capture refusal, cleanup, allocations and dispatch latency with one and 50 targets. |
+| `idlecost` | Compare allocation per wheel packet, paused controller cost, destruction while paused, resumption and delivered panel rows in both orders against 8331565. |
+| `cycles` | Run 2,880 rapid adjustments and 480 pause/resume transitions per VM. This accelerated test has no eight-hour duration claim. |
+| `shiftpaint` | Move the first redraw on an unchanged restore. Compare marked content before and after a synthetic paint acknowledgment and check protected timing separately. |
+| `multiclock` | Inspect clock ownership and per-window paint gaps for one, two and eight brightened windows. Remove one test layer and check recovery, then measure pixels in a separate VM. |
 | `nativeclock` | Compare WPF and Win32 repaint timers in both orders. One VM records allocations, paint activity and resource use. Another checks changing content, restoration, marked colors and capture. |
 | `indicator` | Compare indicator pixel checksums across two themes and three scales. Test hide timing, focus, click-through, capture exclusion, resource lifetime and 10,000 updates. |
 | `heap` | Test .NET memory conservation at settings 0, 6 and 9 with two active windows, panel cycles, input bursts and restore timings. |

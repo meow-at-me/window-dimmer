@@ -1,0 +1,535 @@
+{
+  "version": 1,
+  "title": "Window Dimmer optimization and regression checks",
+  "revision": "ec5f164 and isolated variants identified in README.md",
+  "environment": "GitHub-hosted windows-2025, x64, virtual graphics. Separate VMs for parallel phases.",
+  "cases": [
+    {
+      "id": "WD-01",
+      "title": "Precision wheel input",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run idlecost in both orders and inspect the wheel output."
+      ],
+      "expected": [
+        "Every complete notch reaches the intended target in order. Partial messages avoid a new class name string."
+      ],
+      "status": "PASS",
+      "actual": "With eight packets per step, 8,192 calls produced 1,024 correct callbacks and no measured mouse-thread allocation on partial packets. The full-step series delivered all 8,192 callbacks.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53217549903"
+      ]
+    },
+    {
+      "id": "WD-02",
+      "title": "Pause and immediate resume",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run idlecost and compare paused, closed, resume and reset."
+      ],
+      "expected": [
+        "Both layers and protection recover without waiting for the periodic check."
+      ],
+      "status": "PASS",
+      "actual": "All 1-window and 50-window checks passed before pumping the dispatcher. Missed destroy events were repaired in at most 1,008.3 ms.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53217549903"
+      ]
+    },
+    {
+      "id": "WD-03",
+      "title": "Panel reopen",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run idlecost with 0 and 200 ms hidden intervals."
+      ],
+      "expected": [
+        "Every open delivers the updated slider values once."
+      ],
+      "status": "PASS",
+      "actual": "Each candidate pass delivered 12 lists for 12 immediate reopens and 12 lists for 12 delayed reopens.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53217549903"
+      ]
+    },
+    {
+      "id": "WD-04",
+      "title": "Worker notifications",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run workerqa on 6336013 and 27677a6."
+      ],
+      "expected": [
+        "General failure, capture denial and recovery must all reach the UI. Delivery should survive loss of its message window."
+      ],
+      "status": "PASS",
+      "actual": "The control delivered two of three events. The revised worker delivered all three in order and passed notification window replacement and dispatcher fallback.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216414386",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216566403"
+      ]
+    },
+    {
+      "id": "WD-05",
+      "title": "Worker dispatch under load",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run workerqa and worker with blocked and responsive UI conditions."
+      ],
+      "expected": [
+        "No wrong or stale input with one or 50 windows."
+      ],
+      "status": "PASS",
+      "actual": "Every worker condition delivered 10,000 of 10,000 edits with no wrong or stale levels. CPU cost rose at 50 targets.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216566403",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216574332"
+      ]
+    },
+    {
+      "id": "WD-06",
+      "title": "Repaint scheduling",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run multiclock cost and inspect all 12 phases and the lost-host sequence."
+      ],
+      "expected": [
+        "One, two and eight protected layers stay registered only while required and recover after losing a host."
+      ],
+      "status": "PASS",
+      "actual": "All three implementations recovered the removed test layer and repainted both windows in both orders.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216948977"
+      ]
+    },
+    {
+      "id": "WD-07",
+      "title": "First color with alternative clocks",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run multiclock pixels and inspect STAMP and VERDICT."
+      ],
+      "expected": [
+        "No wrong initial stripe in a marked restore."
+      ],
+      "status": "FAIL",
+      "actual": "The WPF, shared and Win32 variants recorded 29, 22 and 12 errors respectively in 60 restores per variant.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216948977"
+      ]
+    },
+    {
+      "id": "WD-08",
+      "title": "Moving the first paint",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run shiftpaint on timing and source VMs."
+      ],
+      "expected": [
+        "No increased DWM delay and zero initial mismatches."
+      ],
+      "status": "FAIL",
+      "actual": "Moving the request added about 31 ms to the DWM median and still produced incorrect initial colors on the source VM.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216687598"
+      ]
+    },
+    {
+      "id": "WD-09",
+      "title": "Rapid transitions",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run cycles for both modes on revision 5b5af51."
+      ],
+      "expected": [
+        "No loss of bounds, opacity or capture protection over 2,880 changes per VM."
+      ],
+      "status": "PASS",
+      "actual": "Dimming and brightening completed all 2,880 adjustments and 480 resumes per VM with GDI at 26.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216878930"
+      ]
+    },
+    {
+      "id": "WD-10",
+      "title": "Long-session memory",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run the eight-hour soak on a dedicated Windows desktop."
+      ],
+      "expected": [
+        "Eight uninterrupted hours in one process with a stable memory profile."
+      ],
+      "status": "BLOCKED",
+      "reason": "The isolated hosted job limit is six hours. An accelerated run cannot establish an eight-hour memory plateau.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53216878930"
+      ]
+    },
+    {
+      "id": "WD-11",
+      "title": "Original screen-share colors at the receiving end",
+      "priority": "high",
+      "preconditions": [
+        "Isolated Windows environment"
+      ],
+      "steps": [
+        "Inspect the calibrated source and text in a two-device call."
+      ],
+      "expected": [
+        "A remote participant sees original pixels for both monitor and application sharing."
+      ],
+      "status": "NOT_RUN",
+      "reason": "Local capture does not include a remote Zoom or Meet participant.",
+      "evidence": [],
+      "runs": []
+    },
+    {
+      "id": "WD-12",
+      "title": "Tray memory target",
+      "priority": "medium",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run pair in both orders and sample the tray before any panel activity."
+      ],
+      "expected": [
+        "At most 10 MiB private working set before opening the panel."
+      ],
+      "status": "FAIL",
+      "actual": "The final check recorded 11.9 MiB at tray idle. The earlier comparison VMs recorded 11.8 and 12.0 MiB.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218667066",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53217574569"
+      ]
+    },
+    {
+      "id": "WD-13",
+      "title": "Laptop battery and physical display",
+      "priority": "medium",
+      "preconditions": [
+        "Isolated Windows environment"
+      ],
+      "steps": [
+        "Use representative physical hardware at multiple refresh rates."
+      ],
+      "expected": [
+        "No visible flashes and no power regression on the target hardware."
+      ],
+      "status": "NOT_RUN",
+      "reason": "The test machines have virtual graphics and no representative panel or battery.",
+      "evidence": [],
+      "runs": []
+    },
+    {
+      "id": "WD-14",
+      "title": "Packaged editor input",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run live with both Ctrl/Shift orders for text input. Separately, disable the shortcut and check ordinary wheel delivery and unchanged brightness."
+      ],
+      "expected": [
+        "Keep focus and deliver letters, digits and precomposed Hangul in order."
+      ],
+      "status": "PASS",
+      "actual": "Both shortcut orders retained 1,116 letters and digits and passed simultaneous restore and wheel input.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218680273"
+      ]
+    },
+    {
+      "id": "WD-15",
+      "title": "Capture exclusion in a local Chrome stream",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run sharing twice, once for each capture surface."
+      ],
+      "expected": [
+        "Both window and monitor streams retain original source grays."
+      ],
+      "status": "PASS",
+      "actual": "Both streams passed at original, dimmed, brightened and reset levels, including an active indicator.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218686446"
+      ]
+    },
+    {
+      "id": "WD-16",
+      "title": "VS Code, Obsidian and browser windows",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run apps on the isolated Windows desktop."
+      ],
+      "expected": [
+        "Select each synthetic window independently, return to 100 percent and preserve input."
+      ],
+      "status": "PASS",
+      "actual": "The VS Code and Obsidian suites and browser, media and PDF checks ran on the final candidate.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218699410"
+      ]
+    },
+    {
+      "id": "WD-17",
+      "title": "Office application windows",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run apps with all three Office applications installed and closed."
+      ],
+      "expected": [
+        "PowerPoint, Excel and Word pass their application tests."
+      ],
+      "status": "BLOCKED",
+      "reason": "Office tests reported unavailable or already open on the temporary runner.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218699410"
+      ]
+    },
+    {
+      "id": "WD-18",
+      "title": "Recovery during a packaged worker launch",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run restoreload from a clean profile and inspect the visible document and recovery controls."
+      ],
+      "expected": [
+        "The requested primary panel opens with the expected enabled controls in every run."
+      ],
+      "status": "FAIL",
+      "actual": "The 6dd6767 worker entered recovery despite two protected layers. The other launch could not be measured on this VM.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218012049"
+      ]
+    },
+    {
+      "id": "WD-19",
+      "title": "Lifetime and wakeup of brightness adjustments",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run stress against the test controller and synthetic targets."
+      ],
+      "expected": [
+        "All ten thousand requests update the correct target, focus stays in the active app and the panel reopens 500 times."
+      ],
+      "status": "PASS",
+      "actual": "The final controller passed 10,000 wheel adjustments, 1,000 foreground changes and 500 rapid panel reopens.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218674009"
+      ]
+    },
+    {
+      "id": "WD-20",
+      "title": "Restore retry and capture refusal",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run checks and inspect retry hide, minimize, pause, reset and deny in the edge suite."
+      ],
+      "expected": [
+        "Retry missed location changes while hidden and recheck protection. Pause or reset cancels the show. Exclusion failure must leave the window unadjusted."
+      ],
+      "status": "PASS",
+      "actual": "All 77 edge checks passed. The missed-event probes reached the hidden recheck in 18.99 ms after hiding and 30.60 ms after minimizing. A refusal returned the window to 100% with a warning and no visible layer.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218667066"
+      ]
+    },
+    {
+      "id": "WD-21",
+      "title": "Changed content during restore",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run frames with a changing source. Inspect result and wrong-first on the marked rows even if the job succeeds."
+      ],
+      "expected": [
+        "Every first identifiable stripe matches the latest source at 50%, 100% and 125%."
+      ],
+      "status": "FAIL",
+      "actual": "The unprotected diagnostic recorded a stale first stripe in 15 of 30 restores at 125%. The other two levels had zero errors.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218793462",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218692974"
+      ]
+    },
+    {
+      "id": "WD-22",
+      "title": "Uncover a brightened source",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run uncover with both colors across move, hide and lower operations."
+      ],
+      "expected": [
+        "The first stripe after exposing the source has the intended local color."
+      ],
+      "status": "FAIL",
+      "actual": "At 125% the unprotected test had 59 wrong first samples in 60 trials across black and gray covering windows. No first-sample errors appeared at 50% or 100%.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218803273"
+      ]
+    },
+    {
+      "id": "WD-23",
+      "title": "Restore while opening the panel",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Run restoreload across two launches and inspect the tail of the shared performance counter traces."
+      ],
+      "expected": [
+        "A brightened background window recovers without a noticeable delay during first open."
+      ],
+      "status": "FAIL",
+      "actual": "The independent observer measured a 15.2 ms median and a 16.1 ms p95 for the ordinary dispatcher. One of 80 requests took 469.6 ms during panel startup.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53217186198",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218012049",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218368465",
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218660443"
+      ]
+    },
+    {
+      "id": "WD-24",
+      "title": "Protected capture during uncover",
+      "priority": "high",
+      "preconditions": [
+        "Dedicated Windows desktop with synthetic windows"
+      ],
+      "steps": [
+        "Inspect excluded=True in both uncover jobs independently of the unprotected verdict."
+      ],
+      "expected": [
+        "The capture retains the original stripe on both protected levels."
+      ],
+      "status": "PASS",
+      "actual": "All 12 first samples per level matched the original in protected GDI captures at 50% and 125%.",
+      "evidence": [
+        "README.md"
+      ],
+      "runs": [
+        "https://github.com/meow-at-me/window-dimmer/actions/runs/53218803273"
+      ]
+    }
+  ]
+}
