@@ -8,7 +8,7 @@ namespace WindowDimmer;
 internal sealed class Lightness(nint host) : IDisposable
 {
     [DllImport("BrushTrial.dll")]
-    private static extern int AttachBrush(nint host, nint source, int width, int height, int useHost,
+    private static extern int AttachBrush(nint host, nint source, int width, int height, int mode,
         out nint probe, out int stage);
     [DllImport("BrushTrial.dll")]
     private static extern void DetachBrush(nint probe);
@@ -26,13 +26,16 @@ internal sealed class Lightness(nint host) : IDisposable
             Environment.GetEnvironmentVariable("DIMMER_RUNNER") != "github-hosted" ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
             return false;
-        int useHost = Environment.GetEnvironmentVariable("DIMMER_BRUSH") switch
+        int brush = Environment.GetEnvironmentVariable("DIMMER_BRUSH") switch
         {
             "thumbnail" => 0,
             "host" => 1,
+            "thumbnail-control" => 2,
+            "host-control" => 3,
+            "standalone-control" => 4,
             _ => throw new InvalidOperationException("Unknown brush trial")
         };
-        int hr = AttachBrush(host, source, frame.Width, frame.Height, useHost, out _probe, out int stage);
+        int hr = AttachBrush(host, source, frame.Width, frame.Height, brush, out _probe, out int stage);
         if (hr < 0 || _probe == 0)
             throw new InvalidOperationException($"BACKDROP attach stage={stage} HRESULT=0x{hr:X8}");
         _frame = frame;

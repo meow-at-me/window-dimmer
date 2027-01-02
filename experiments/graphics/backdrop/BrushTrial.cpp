@@ -10,6 +10,7 @@
 #include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.Graphics.Effects.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
 #include <winrt/Windows.UI.Composition.h>
 #include <memory>
@@ -70,12 +71,14 @@ struct Probe
 
 // Each test has one STA and exits after completing its suite.
 extern "C" __declspec(dllexport) HRESULT AttachBrush(HWND host, HWND source, int width, int height,
-    int useHost, Probe** result, int* stage) noexcept try
+    int mode, Probe** result, int* stage) noexcept try
 {
     *result = nullptr;
     *stage = 1;
-    static const auto apartment = RoInitialize(RO_INIT_SINGLETHREADED);
-    winrt::check_hresult(apartment);
+    static const bool initialized = [] {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        return true;
+    }();
     static sys::DispatcherQueueController queue{nullptr};
     if (!sys::DispatcherQueue::GetForCurrentThread())
     {
@@ -85,12 +88,12 @@ extern "C" __declspec(dllexport) HRESULT AttachBrush(HWND host, HWND source, int
     }
     auto probe = std::make_unique<Probe>();
     *stage = 2;
-    if (useHost)
+    if ((mode & 1) != 0)
     {
         BOOL enable = TRUE;
         winrt::check_hresult(DwmSetWindowAttribute(host, DWMWA_USE_HOSTBACKDROPBRUSH, &enable, sizeof enable));
     }
-    else
+    else if (mode != 4)
     {
         winrt::check_hresult(DwmRegisterThumbnail(host, source, &probe->thumbnail));
         SIZE size{};
@@ -112,8 +115,10 @@ extern "C" __declspec(dllexport) HRESULT AttachBrush(HWND host, HWND source, int
     auto factory = compositor.CreateEffectFactory(winrt::make<Lift>());
     auto brush = factory.CreateBrush();
     *stage = 5;
-    auto sample = useHost ? compositor.CreateHostBackdropBrush() : compositor.CreateBackdropBrush();
-    brush.SetSourceParameter(L"source", sample);
+    if (mode >= 2)
+        brush.SetSourceParameter(L"source", compositor.CreateColorBrush(winrt::Windows::UI::Color{255,64,64,64}));
+    else
+        brush.SetSourceParameter(L"source", mode == 1 ? compositor.CreateHostBackdropBrush() : compositor.CreateBackdropBrush());
     auto sprite = compositor.CreateSpriteVisual();
     sprite.Size({static_cast<float>(width), static_cast<float>(height)});
     sprite.Brush(brush);
